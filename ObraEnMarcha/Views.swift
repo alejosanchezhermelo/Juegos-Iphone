@@ -459,7 +459,7 @@ struct ToolChip: View {
     var body: some View {
         HStack(spacing: 5) {
             GameImage(name: game.tool.image, size: 26, fallback: "hammer.fill")
-            GameText(text: game.tool.name.uppercased(), size: 13, color: .white)
+            GameText(text: game.tool.shortName.uppercased(), size: 13, color: .white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
             if game.workers > 0 {

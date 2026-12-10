@@ -70,6 +70,17 @@ struct Tool {
     let upgrades: [UpgradeKind]
 
     var isMachine: Bool { model.hasPrefix("machine_") }
+
+    /// Nombre corto para el HUD (los largos no entran en la pastilla).
+    var shortName: String {
+        switch id {
+        case .jackhammer: return "Martillo"
+        case .skidsteer: return "Minicargadora"
+        case .backhoe: return "Retro"
+        case .excavator: return "Excavadora"
+        default: return name
+        }
+    }
 }
 
 // MARK: - Dificultad

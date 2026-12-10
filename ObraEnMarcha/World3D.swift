@@ -118,6 +118,9 @@ final class GameWorld: NSObject {
     private var wheelPoint: SIMD3<Float>?
     // Dinamita
     private var chargeNodes: [SCNNode] = []
+    private var chargeRingMaterial: SCNMaterial?
+    private var smokeMaterial: SCNMaterial?
+    private var demoFrozen = false
     private var detonator: SCNNode?
     private var detonatorPlunger: SCNNode?
     private var detonating = false
@@ -1309,6 +1312,29 @@ final class GameWorld: NSObject {
         spark.castsShadow = false
         spark.runAction(.repeatForever(.sequence([.scale(to: 1.5, duration: 0.09), .scale(to: 0.7, duration: 0.11)])))
         wrap.addChildNode(spark)
+        // Aro rojo pulsante en el piso: muestra dónde va a explotar y cuánto abarca
+        if chargeRingMaterial == nil {
+            let rm = SCNMaterial()
+            rm.lightingModel = .constant
+            rm.diffuse.contents = UIColor(hex: 0xFF4A2E, alpha: 0.95)
+            rm.readsFromDepthBuffer = false
+            rm.writesToDepthBuffer = false
+            chargeRingMaterial = rm
+        }
+        let tor = SCNTorus(ringRadius: CGFloat(max(1.2, game.toolRadius * 0.55)), pipeRadius: 0.09)
+        tor.ringSegmentCount = 36
+        tor.pipeSegmentCount = 6
+        tor.materials = [chargeRingMaterial!]
+        let mark = SCNNode(geometry: tor)
+        mark.renderingOrder = 55
+        mark.castsShadow = false
+        mark.simdOrientation = wrap.simdOrientation.inverse
+        mark.simdPosition = wrap.simdOrientation.inverse.act(SIMD3(0, 0.4, 0))
+        mark.runAction(.repeatForever(.sequence([
+            .group([.scale(to: 1.18, duration: 0.35), .fadeOpacity(to: 0.55, duration: 0.35)]),
+            .group([.scale(to: 0.92, duration: 0.35), .fadeOpacity(to: 1, duration: 0.35)]),
+        ])))
+        wrap.addChildNode(mark)
         world.addChildNode(wrap)
         let drop = SCNAction.move(to: SCNVector3(rest), duration: 0.22)
         drop.timingMode = .easeIn
@@ -1361,10 +1387,10 @@ final class GameWorld: NSObject {
         }
         // Destello: luz fuerte, bola de fuego, polvo, chispas y terrones volando
         blastLight.simdPosition = p + SIMD3(0, 2.5, 0)
-        let dur: CGFloat = 0.45
+        let dur: CGFloat = 0.7
         blastLight.removeAllActions()
         blastLight.runAction(.customAction(duration: Double(dur)) { n, t in
-            n.light?.intensity = 9000 * max(0, 1 - t / dur)
+            n.light?.intensity = 12000 * max(0, 1 - t / dur)
         })
         if fireMaterial == nil {
             let fm = SCNMaterial()
@@ -1381,12 +1407,52 @@ final class GameWorld: NSObject {
         fire.castsShadow = false
         fire.simdPosition = p + SIMD3(0, 0.8, 0)
         fire.scale = SCNVector3(0.3, 0.3, 0.3)
-        let s = CGFloat(R * 0.85)
-        let grow = SCNAction.scale(to: s, duration: 0.14)
+        let s = CGFloat(R * 1.1)
+        let grow = SCNAction.scale(to: s, duration: 0.16)
         grow.timingMode = .easeOut
-        fire.runAction(.sequence([grow, .group([.scale(to: s * 1.3, duration: 0.3), .fadeOut(duration: 0.3)])]))
+        fire.runAction(.sequence([grow, .scale(to: s * 1.12, duration: 0.22),
+                                  .group([.scale(to: s * 1.4, duration: 0.45), .fadeOut(duration: 0.45)])]))
         fxRoot.addChildNode(fire)
-        liveProps.append((fire, now + 0.6))
+        liveProps.append((fire, now + 1.0))
+        // Núcleo blanco caliente
+        let coreBall = SCNSphere(radius: 1)
+        coreBall.segmentCount = 12
+        let cm = fireMaterial!.copy() as! SCNMaterial
+        cm.diffuse.contents = UIColor(hex: 0xFFF6D0)
+        coreBall.materials = [cm]
+        let core = SCNNode(geometry: coreBall)
+        core.castsShadow = false
+        core.simdPosition = fire.simdPosition
+        core.scale = SCNVector3(0.2, 0.2, 0.2)
+        core.runAction(.sequence([.scale(to: s * 0.6, duration: 0.12), .group([.scale(to: s * 0.4, duration: 0.3), .fadeOut(duration: 0.3)])]))
+        fxRoot.addChildNode(core)
+        liveProps.append((core, now + 0.6))
+        // Humo oscuro que sube y se queda un rato
+        if smokeMaterial == nil {
+            let m = SCNMaterial()
+            m.lightingModel = .constant
+            m.diffuse.contents = UIColor(hex: 0x4A403A)
+            m.writesToDepthBuffer = false
+            smokeMaterial = m
+        }
+        for j in 0..<3 {
+            let puff = SCNNode(geometry: SCNSphere(radius: 1))
+            (puff.geometry as? SCNSphere)?.segmentCount = 12
+            puff.geometry?.materials = [smokeMaterial!]
+            puff.castsShadow = false
+            let off = SIMD3(Float.random(in: -0.6...0.6), 0, Float.random(in: -0.6...0.6)) * R * 0.4
+            puff.simdPosition = p + SIMD3(0, 1.2 + Float(j) * 0.9, 0) + off
+            puff.scale = SCNVector3(0.2, 0.2, 0.2)
+            puff.opacity = 0
+            let ps = CGFloat(R) * CGFloat(0.55 + 0.15 * Float(j))
+            let rise = SCNAction.moveBy(x: 0, y: CGFloat(2.5 + Float(j)), z: 0, duration: 1.8)
+            rise.timingMode = .easeOut
+            puff.runAction(.sequence([.wait(duration: 0.12 + 0.06 * Double(j)),
+                                      .group([.fadeOpacity(to: 0.7, duration: 0.2), .scale(to: ps, duration: 0.5), rise,
+                                              .sequence([.wait(duration: 0.8), .fadeOut(duration: 1.0)])])]))
+            fxRoot.addChildNode(puff)
+            liveProps.append((puff, now + 2.2))
+        }
         let big = dustSystems[res.total > 0.004 ? res.mainKind.rawValue : 0].copy() as? SCNParticleSystem
         if let b = big {
             b.particleSize = 1.1
@@ -1394,7 +1460,7 @@ final class GameWorld: NSObject {
             b.birthRate = 900
             b.particleVelocity = 9
             b.particleVelocityVariation = 5
-            b.particleLifeSpan = 1.2
+            b.particleLifeSpan = 1.6
             b.emitterShape = SCNSphere(radius: CGFloat(R * 0.5))
             let n = emitters[emitterIndex]
             emitterIndex = (emitterIndex + 1) % emitters.count
@@ -1896,6 +1962,7 @@ final class GameWorld: NSObject {
         lastTick = t
         now = t
         if startTime == 0 { startTime = t }
+        if demoFrozen { return }
 
         if builtGeneration != game.gridGeneration { rebuildLot() }
         let size = view.bounds.size
@@ -2034,14 +2101,19 @@ final class GameWorld: NSObject {
                 demoPlaceCharges()
             }
         case "explosion":
-            if k > 1.5, t >= demoNext, !detonating {
-                if chargeNodes.isEmpty {
-                    demoPlaceCharges()
-                    demoNext = t + 0.45
-                } else {
-                    detonate()
-                    demoNext = t + 1.15
-                }
+            // Pone los cartuchos, detona y congela la escena en pleno estallido para la captura
+            if demoStep == 0, k > 1.5 {
+                demoStep = 1
+                demoPlaceCharges()
+                demoNext = t + 0.8
+            } else if demoStep == 1, t >= demoNext {
+                demoStep = 2
+                detonate()
+                demoNext = t + 0.2 + 0.17 * 4 + 0.18
+            } else if demoStep == 2, t >= demoNext {
+                demoStep = 3
+                scene.isPaused = true
+                demoFrozen = true
             }
         default:
             break
