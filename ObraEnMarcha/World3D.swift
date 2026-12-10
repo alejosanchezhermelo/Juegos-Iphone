@@ -122,7 +122,6 @@ final class GameWorld: NSObject {
     private var smokeMaterial: SCNMaterial?
     private var demoFrozen = false
     private var demoBlasts = 0
-    private var demoLastBlast: CFTimeInterval = 0
     private var detonator: SCNNode?
     private var detonatorPlunger: SCNNode?
     private var detonating = false
@@ -379,6 +378,8 @@ final class GameWorld: NSObject {
         fitDirty = true
         cameraSnapped = false
         startTime = now
+        demoStep = 0          // si el lote se rearma, el demo vuelve a empezar
+        demoNext = 0
     }
 
     // MARK: Tesoros enterrados
@@ -1381,7 +1382,6 @@ final class GameWorld: NSObject {
         let p = node.simdPosition + SIMD3(0, 0.35, 0)
         node.removeFromParentNode()
         demoBlasts += 1
-        demoLastBlast = CACurrentMediaTime()
         let res = terrain.dig(at: p, radius: R, amount: depth, power: power)
         if res.total > 0.004 {
             game.addVolume(res.total, value: res.value)
@@ -1416,6 +1416,15 @@ final class GameWorld: NSObject {
         grow.timingMode = .easeOut
         fire.runAction(.sequence([grow, .scale(to: s * 1.12, duration: 0.22),
                                   .group([.scale(to: s * 1.4, duration: 0.45), .fadeOut(duration: 0.45)])]))
+        if game.demoMode == "explosion", demoBlasts >= 5 {
+            // Captura: congelar la escena con la última bola de fuego en su punto máximo
+            let sc = scene
+            fire.runAction(.sequence([.wait(duration: 0.2), .run { _ in
+                sc.isPaused = true
+                sc.rootNode.isPaused = true
+            }]))
+            DispatchQueue.main.async { [weak self] in self?.demoFrozen = true }
+        }
         fxRoot.addChildNode(fire)
         liveProps.append((fire, now + 1.0))
         // Núcleo blanco caliente
@@ -2114,11 +2123,6 @@ final class GameWorld: NSObject {
                 demoStep = 2
                 demoBlasts = 0
                 detonate()
-            } else if demoStep == 2, demoBlasts >= 5, CACurrentMediaTime() - demoLastBlast >= 0.2 {
-                demoStep = 3
-                scene.isPaused = true
-                scene.rootNode.isPaused = true   // congela también las SCNAction (bola de fuego, humo)
-                demoFrozen = true
             }
         default:
             break
