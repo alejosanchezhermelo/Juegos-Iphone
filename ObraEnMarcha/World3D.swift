@@ -2117,6 +2117,7 @@ final class GameWorld: NSObject {
             } else if demoStep == 2, demoBlasts >= 5, CACurrentMediaTime() - demoLastBlast >= 0.2 {
                 demoStep = 3
                 scene.isPaused = true
+                scene.rootNode.isPaused = true   // congela también las SCNAction (bola de fuego, humo)
                 demoFrozen = true
             }
         default:
