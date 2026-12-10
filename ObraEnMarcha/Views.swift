@@ -461,6 +461,7 @@ struct ToolChip: View {
             GameImage(name: game.tool.image, size: 26, fallback: "hammer.fill")
             GameText(text: game.tool.name.uppercased(), size: 13, color: .white)
                 .lineLimit(1)
+                .minimumScaleFactor(0.55)
             if game.workers > 0 {
                 Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1.5, height: 16)
                 GameImage(name: "icon_worker", size: 20, fallback: "person.fill")
@@ -676,7 +677,8 @@ struct ToolHotbar: View {
                             LockedSlot(tool: next, action: onLocked)
                         }
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 4)
                     .frame(minWidth: g.size.width, minHeight: g.size.height)
                 }
                 .onAppear { proxy.scrollTo(game.selectedTool, anchor: .center) }
@@ -685,7 +687,7 @@ struct ToolHotbar: View {
                 }
             }
         }
-        .frame(height: 66)
+        .frame(height: 70)
         .background(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(Color.black.opacity(0.42))
@@ -726,7 +728,7 @@ struct HotbarSlot: View {
                         .frame(minWidth: 20, minHeight: 18)
                         .background(Capsule().fill(game.charges > 0 ? Color.gRed : Color(hex: 0x6B6157)))
                         .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
-                        .offset(x: 6, y: -6)
+                        .offset(x: 5, y: -4)
                 }
             }
             .scaleEffect(selected ? 1.08 : 1)
@@ -1586,8 +1588,10 @@ struct ObraCompleteView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.62).ignoresSafeArea()
-            SunRays().frame(width: 900, height: 900)
+            Color.black.opacity(0.62)
+                .overlay(SunRays().frame(width: 900, height: 900))
+                .clipped()
+                .ignoresSafeArea()
             ConfettiView().ignoresSafeArea()
 
             VStack(spacing: 12) {
@@ -1648,8 +1652,10 @@ struct OfflineView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.62).ignoresSafeArea()
-            SunRays().frame(width: 900, height: 900)
+            Color.black.opacity(0.62)
+                .overlay(SunRays().frame(width: 900, height: 900))
+                .clipped()
+                .ignoresSafeArea()
 
             VStack(spacing: 12) {
                 Ribbon(text: "¡VOLVISTE!")
@@ -1883,8 +1889,10 @@ struct DifficultyPromptView: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.62).ignoresSafeArea()
-            SunRays().frame(width: 900, height: 900)
+            Color.black.opacity(0.62)
+                .overlay(SunRays().frame(width: 900, height: 900))
+                .clipped()
+                .ignoresSafeArea()
 
             VStack(spacing: 10) {
                 Ribbon(text: game.testMode ? "¡PARTIDA DE PRUEBA!" : "¡OBRA NUEVA!")

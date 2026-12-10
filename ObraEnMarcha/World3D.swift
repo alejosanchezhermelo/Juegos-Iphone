@@ -900,17 +900,17 @@ final class GameWorld: NSObject {
         switch id {
         case .hand:
             // Guante: la punta del índice (+X del modelo) apunta lejos de la cámara y hacia el suelo
-            let m = ModelLibrary.instance("tool_hand", fit: .length(1.6))
+            let m = ModelLibrary.instance("tool_hand", fit: .length(2.2))
             let spin = SCNNode()
             spin.addChildNode(m)
-            m.simdPosition = SIMD3(-0.72, -0.26, 0)
+            m.simdPosition = SIMD3(-1.0, -0.36, 0)
             spin.eulerAngles.y = .pi / 2
             toolPivot.addChildNode(spin)
             toolPivot.simdPosition = SIMD3(0, 0.15, 0.1)
             toolPivot.simdEulerAngles = SIMD3(-0.5, 0, 0)
             toolModel = spin
         case .jackhammer:
-            let m = ModelLibrary.instance("tool_jackhammer", fit: .height(2.6))
+            let m = ModelLibrary.instance("tool_jackhammer", fit: .height(3.6))
             toolPivot.addChildNode(m)
             toolPivot.simdEulerAngles = SIMD3(0.16, 0, 0)
             toolBit = m.childNode(withName: "bit", recursively: true)
@@ -1003,11 +1003,11 @@ final class GameWorld: NSObject {
     }
 
     private func buildDetonator(animated: Bool) {
-        let m = ModelLibrary.instance("detonator", fit: .height(1.7))
+        let m = ModelLibrary.instance("detonator", fit: .height(2.4))
         let wrap = SCNNode()
         wrap.addChildNode(m)
-        wrap.simdPosition = SIMD3(-1.7, 0, Float(D) + 1.0)
-        wrap.eulerAngles.y = 0.5
+        wrap.simdPosition = SIMD3(Float(W) * 0.18, 0, Float(D) + 1.3)
+        wrap.eulerAngles.y = -0.4
         world.addChildNode(wrap)
         detonator = wrap
         detonatorPlunger = m.childNode(withName: "plunger", recursively: true)
@@ -1287,7 +1287,7 @@ final class GameWorld: NSObject {
             return
         }
         let bundle = game.level(Catalog.index(of: .dynamite), .blast) >= 3
-        let m = ModelLibrary.instance(bundle ? "dynamite_bundle" : "dynamite", fit: .height(1.6))
+        let m = ModelLibrary.instance(bundle ? "dynamite_bundle" : "dynamite", fit: .height(2.3))
         let wrap = SCNNode()
         wrap.addChildNode(m)
         let lean = simd_normalize(Self.up * 2.5 + normal)
@@ -1296,7 +1296,7 @@ final class GameWorld: NSObject {
         wrap.simdPosition = rest + SIMD3(0, 2.2, 0)
         // Chispa de la mecha
         if sparkImage == nil { sparkImage = Art.softCircle(48, color: UIColor(hex: 0xFFB347)) }
-        let sp = SCNPlane(width: 0.7, height: 0.7)
+        let sp = SCNPlane(width: 0.9, height: 0.9)
         let sm = SCNMaterial()
         sm.lightingModel = .constant
         sm.diffuse.contents = sparkImage
@@ -1304,7 +1304,7 @@ final class GameWorld: NSObject {
         sm.writesToDepthBuffer = false
         sp.materials = [sm]
         let spark = SCNNode(geometry: sp)
-        spark.position = SCNVector3(0, 1.65, 0)
+        spark.position = SCNVector3(0, 2.35, 0)
         spark.constraints = [SCNBillboardConstraint()]
         spark.castsShadow = false
         spark.runAction(.repeatForever(.sequence([.scale(to: 1.5, duration: 0.09), .scale(to: 0.7, duration: 0.11)])))
@@ -2037,10 +2037,10 @@ final class GameWorld: NSObject {
             if k > 1.5, t >= demoNext, !detonating {
                 if chargeNodes.isEmpty {
                     demoPlaceCharges()
-                    demoNext = t + 0.9
+                    demoNext = t + 0.45
                 } else {
                     detonate()
-                    demoNext = t + 1.5
+                    demoNext = t + 1.15
                 }
             }
         default:
