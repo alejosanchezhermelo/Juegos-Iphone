@@ -1366,9 +1366,13 @@ final class GameWorld: NSObject {
             pl.runAction(.sequence([down, .wait(duration: 0.8), .moveBy(x: 0, y: 0.14, z: 0, duration: 0.35)]))
         }
         Haptics.hit(0.9)
+        let gen = game.gridGeneration
         for (k, n) in list.enumerated() {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2 + 0.17 * Double(k)) { [weak self] in
-                self?.explode(n, radius: radius, depth: depth, power: power)
+                guard let self = self else { return }
+                // Si mientras tanto se cambió de lote o de partida (modo prueba), no se cava el lote nuevo
+                guard self.game.gridGeneration == gen else { n.removeFromParentNode(); return }
+                self.explode(n, radius: radius, depth: depth, power: power)
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 + 0.17 * Double(list.count)) { [weak self] in

@@ -1420,7 +1420,7 @@ struct NewToolCard: View {
                         StatChip(symbol: "bolt.fill", value: Int(tool.force * 10), old: Int(compare.force * 10))
                         StatChip(symbol: "shippingbox.fill", value: tool.capacity, old: compare.capacity)
                     }
-                    PriceButton(price: game.toolCost(tool), action: { game.buyNextTool() })
+                    PriceButton(price: game.toolCost(tool), action: { game.buyNextTool(expected: tool.id) })
                 }
                 Spacer(minLength: 0)
             }

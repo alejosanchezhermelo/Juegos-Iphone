@@ -419,8 +419,11 @@ final class HeightTerrain {
     func dig(at p: SIMD3<Float>, radius R: Float, amount: Float, power: DigPower) -> DigResult {
         var res = DigResult()
         let cs = self.cs
-        let i0 = max(0, Int(floor((p.x - R) / cs))), i1 = min(nx, Int(ceil((p.x + R) / cs)))
-        let j0 = max(0, Int(floor((p.z - R) / cs))), j1 = min(nz, Int(ceil((p.z + R) / cs)))
+        guard p.x.isFinite, p.y.isFinite, p.z.isFinite, R.isFinite, R > 0 else { return res }
+        // Se recorta en Float antes de pasar a Int (un punto lejísimos no debe romper la conversión)
+        func cl(_ v: Float, _ n: Int) -> Int { Int(min(Float(n), max(0, v))) }
+        let i0 = cl(floor((p.x - R) / cs), nx), i1 = cl(ceil((p.x + R) / cs), nx)
+        let j0 = cl(floor((p.z - R) / cs), nz), j1 = cl(ceil((p.z + R) / cs), nz)
         guard i0 <= i1, j0 <= j1 else { return res }
         let area = Double(cs * cs)
         let Hm = H

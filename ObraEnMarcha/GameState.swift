@@ -152,8 +152,9 @@ final class GameState: ObservableObject {
         return true
     }
 
-    func buyNextTool() {
-        guard let t = nextTool, pay(toolCost(t)) else { return }
+    /// `expected`: la herramienta que mostraba el botón (un doble toque no compra la siguiente sin querer).
+    func buyNextTool(expected: ToolID? = nil) {
+        guard let t = nextTool, expected == nil || expected == t.id, pay(toolCost(t)) else { return }
         unlocked += 1
         selectedTool = unlocked - 1
         if t.id == .dynamite { charges += 5 }
@@ -220,13 +221,22 @@ final class GameState: ObservableObject {
 
     /// Suma tierra a la carretilla (volumen en bloques³ y su valor).
     func addVolume(_ v: Double, value: Double) {
-        guard v > 0 else { return }
-        loadFraction += v
-        loadValue += value
+        guard v > 0, v.isFinite, value.isFinite else { return }
+        // Con la carretilla llena no entra más: sólo se cobra la parte que cabe.
+        let room = Double(capacity - load) - loadFraction
+        guard room > 0 else { return }
+        let take = min(v, room)
+        loadFraction += take
+        loadValue += max(0, value) * (take / v)
         if loadFraction >= 1 {
             let whole = Int(loadFraction)
             loadFraction -= Double(whole)
             load = min(capacity, load + whole)
+        }
+        // Redondeo: si quedó a un pelo de llenarse, se da por llena (si no, nunca llegaría a "llena").
+        if Double(load) + loadFraction >= Double(capacity) - 1e-6 {
+            load = capacity
+            loadFraction = 0
         }
     }
 
@@ -240,6 +250,7 @@ final class GameState: ObservableObject {
 
     /// Vende la carga de la carretilla y devuelve lo ganado.
     func sell() -> Double {
+        guard load > 0 else { return 0 }
         let earned = max(1, (loadValue * sellMultiplier).rounded())
         money += earned
         totalEarned += earned
@@ -272,6 +283,7 @@ final class GameState: ObservableObject {
     }
 
     func nextObra() {
+        guard completedCurrent else { return }   // un doble toque no cobra el premio dos veces
         money += obra.reward
         totalEarned += obra.reward
         obraIndex += 1
@@ -370,8 +382,14 @@ final class GameState: ObservableObject {
     // MARK: Ganancias mientras no jugás
 
     func computeOffline() {
-        let elapsed = min(Date().timeIntervalSince(lastActive), 2 * 3600)
+        let raw = Date().timeIntervalSince(lastActive)
+        let elapsed = min(raw, 2 * 3600)
         lastActive = Date()
+        // Si el reloj se atrasó, los impulsos no se estiran: se corren lo mismo que el reloj.
+        if raw < 0 {
+            if turboUntil > Date() { turboUntil = turboUntil.addingTimeInterval(raw) }
+            if coffeeUntil > Date() { coffeeUntil = coffeeUntil.addingTimeInterval(raw) }
+        }
         guard elapsed > 60, workers > 0 else { return }
         let e = (workerIncomePerSecond * elapsed * difficulty.offlineMult).rounded()
         if e >= 1 { offlineEarnings += e }
@@ -546,11 +564,11 @@ final class GameState: ObservableObject {
     }
 
     private func apply(_ d: SaveData) {
-        money = d.money
-        capacityLevel = d.capacityLevel
-        valueLevel = d.valueLevel
-        workers = d.workers
-        obraIndex = d.obraIndex
+        money = d.money.isFinite ? max(0, d.money) : 0
+        capacityLevel = max(0, d.capacityLevel)
+        valueLevel = max(0, d.valueLevel)
+        workers = max(0, d.workers)
+        obraIndex = max(0, d.obraIndex)
         toolLevels = Catalog.tools.map { $0.upgrades.map { _ in 0 } }
         if (d.version ?? 1) >= 2 {
             unlocked = min(max(d.unlocked ?? 1, 1), Catalog.tools.count)
@@ -585,15 +603,15 @@ final class GameState: ObservableObject {
         }
         capacityLevel = min(capacityLevel, Self.maxCapacityLevel)
         valueLevel = min(valueLevel, Self.maxValueLevel)
-        load = d.load
-        loadValue = d.loadValue
+        load = max(0, d.load)
+        loadValue = d.loadValue.isFinite ? max(0, d.loadValue) : 0
         turboUntil = d.turboUntil
         coffeeUntil = d.coffeeUntil
         completedCurrent = d.completedCurrent
         showObraComplete = d.completedCurrent
         totalEarned = d.totalEarned
         lastActive = d.lastActive
-        loadFraction = d.loadFraction ?? 0
+        loadFraction = min(max(d.loadFraction ?? 0, 0), 0.999)
         generateLot()
         if let w = d.lotW, let h = d.lotH, let dd = d.lotD, let data = d.lotDepth,
            w == lotW, h == lotH, dd == lotD, data.count == lotDepth.count * 2 {

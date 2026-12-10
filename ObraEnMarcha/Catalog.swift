@@ -261,6 +261,7 @@ enum Fmt {
     }()
 
     static func money(_ v: Double) -> String {
+        guard v.isFinite else { return "$∞" }
         let a = abs(v)
         if a < 10_000 {
             return "$" + (intFormatter.string(from: NSNumber(value: v.rounded())) ?? "\(Int(v))")
