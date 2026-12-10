@@ -183,10 +183,73 @@ enum TerrainAtlas {
         ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height * 0.07))
     }
 
-    /// Pasto suelto (para el piso alrededor del lote): misma textura que la cara de arriba de los bloques.
+    /// Pasto del barrio: una baldosa de 512 px que cubre 8×8 bloques, con manchas claras y oscuras,
+    /// matas y florcitas (se repite sin que se note la grilla).
     static func grassImage() -> UIImage {
-        Art.render(CGSize(width: 128, height: 128), opaque: true) { ctx in
-            drawGrassTop(in: CGRect(x: 0, y: 0, width: 128, height: 128), ctx: ctx)
+        let S: CGFloat = 512
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: S, height: S), format: format).image { rc in
+            let ctx = rc.cgContext
+            ctx.setFillColor(UIColor(hex: 0x6DBE45).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: S, height: S))
+            var rng = SeededRNG(seed: 4242)
+            // Manchas grandes (dibujadas también del otro lado para que la baldosa empalme)
+            func blob(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat, _ c: UIColor) {
+                for dx in [-S, 0, S] {
+                    for dy in [-S, 0, S] {
+                        let center = CGPoint(x: x + dx, y: y + dy)
+                        let cg = [c.cgColor, c.withAlphaComponent(0).cgColor] as CFArray
+                        if let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: cg, locations: [0, 1]) {
+                            ctx.drawRadialGradient(g, startCenter: center, startRadius: 0, endCenter: center,
+                                                   endRadius: r, options: [])
+                        }
+                    }
+                }
+            }
+            for k in 0..<26 {
+                let c = k % 3 == 0 ? UIColor(hex: 0x8ED257, alpha: 0.45) : UIColor(hex: 0x58A637, alpha: 0.4)
+                blob(CGFloat.random(in: 0..<S, using: &rng), CGFloat.random(in: 0..<S, using: &rng),
+                     CGFloat.random(in: 40...120, using: &rng), c)
+            }
+            // Matas de pasto
+            let light = UIColor(hex: 0x98DC62), dark = UIColor(hex: 0x4E9A30)
+            for k in 0..<520 {
+                let x = CGFloat.random(in: 0..<S, using: &rng), y = CGFloat.random(in: 0..<S, using: &rng)
+                let w = CGFloat.random(in: 2...4, using: &rng), h = CGFloat.random(in: 6...12, using: &rng)
+                ctx.setFillColor((k % 2 == 0 ? light : dark).withAlphaComponent(0.7).cgColor)
+                ctx.addPath(UIBezierPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: w / 2).cgPath)
+                ctx.fillPath()
+            }
+            // Florcitas
+            let flowers = [UIColor(hex: 0xFFFFFF), UIColor(hex: 0xFFE14D), UIColor(hex: 0xFFB3D1)]
+            for k in 0..<40 {
+                let x = CGFloat.random(in: 6..<(S - 6), using: &rng), y = CGFloat.random(in: 6..<(S - 6), using: &rng)
+                ctx.setFillColor(flowers[k % 3].cgColor)
+                ctx.fillEllipse(in: CGRect(x: x, y: y, width: 5, height: 5))
+            }
+        }
+    }
+
+    /// Tierra apisonada del obrador (alrededor del pozo).
+    static func packedDirtImage() -> UIImage {
+        let S: CGFloat = 256
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: CGSize(width: S, height: S), format: format).image { rc in
+            let ctx = rc.cgContext
+            ctx.setFillColor(UIColor(hex: 0xC39A68).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: S, height: S))
+            var rng = SeededRNG(seed: 99)
+            for k in 0..<260 {
+                let x = CGFloat.random(in: 0..<S, using: &rng), y = CGFloat.random(in: 0..<S, using: &rng)
+                let r = CGFloat.random(in: 1.5...5, using: &rng)
+                let c = k % 3 == 0 ? UIColor(hex: 0xA57D4F) : (k % 3 == 1 ? UIColor(hex: 0xD8B484) : UIColor(hex: 0x9C8A78))
+                ctx.setFillColor(c.withAlphaComponent(0.8).cgColor)
+                ctx.fillEllipse(in: CGRect(x: x, y: y, width: r * 1.4, height: r))
+            }
         }
     }
 }
@@ -423,10 +486,7 @@ final class VoxelTerrain {
                             } else {
                                 tile = TerrainAtlas.base(kind, variant: h >> 3)
                             }
-                            if y == 0 && kind == .tierra && !damaged {
-                                if fi == 0 { tile = TerrainAtlas.grassTop } else if fi != 1 { tile = TerrainAtlas.grassSide }
-                            }
-                            emit(x, y, z, f, tile: tile, tint: fi == 0 && y == 0 ? 1 : tint)
+                            emit(x, y, z, f, tile: tile, tint: fi == 0 && y == 0 ? min(1.05, tint + 0.08) : tint)
                         }
                     } else {
                         // Paredes del lote (tierra de afuera) y fondo, vistos desde adentro del pozo

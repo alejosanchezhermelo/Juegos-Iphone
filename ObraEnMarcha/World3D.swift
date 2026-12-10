@@ -231,12 +231,12 @@ final class GameWorld: NSObject {
         toolRig.opacity = 0
 
         // Aro que marca el alcance de la herramienta
-        let ring = SCNTorus(ringRadius: 1, pipeRadius: 0.05)
+        let ring = SCNTorus(ringRadius: 1, pipeRadius: 0.035)
         ring.ringSegmentCount = 40
         ring.pipeSegmentCount = 6
         let rm = SCNMaterial()
         rm.lightingModel = .constant
-        rm.diffuse.contents = UIColor(white: 1, alpha: 0.9)
+        rm.diffuse.contents = UIColor(hex: 0xFFE066, alpha: 0.85)
         rm.readsFromDepthBuffer = false
         rm.writesToDepthBuffer = false
         ring.materials = [rm]
@@ -302,30 +302,34 @@ final class GameWorld: NSObject {
         envNode?.removeFromParentNode()
         groundPhysics.removeFromParentNode()
         groundPhysics = SCNNode()
-        let env = SCNNode()
+        let holder = SCNNode()
+        let ground = SCNNode()     // pisos (cada uno con su material repetido)
+        let env = SCNNode()        // utilería estática: se junta en pocas mallas
         let Wf = Float(W), Df = Float(D)
-        let far: Float = 140
+        let far: Float = 150
+        let yardX0: Float = -9, yardX1 = Wf + 9, yardZ0: Float = -10
+        let apron: Float = 5.5
 
-        // Pasto alrededor del lote (cuatro rectángulos que dejan el hueco del lote)
-        let grassImg = TerrainAtlas.grassImage()
-        func ground(_ x0: Float, _ x1: Float, _ z0: Float, _ z1: Float) {
+        func plane(_ x0: Float, _ x1: Float, _ z0: Float, _ z1: Float, y: Float, image: UIImage, tile: Float,
+                   physics: Bool) {
             let w = x1 - x0, l = z1 - z0
             guard w > 0.01, l > 0.01 else { return }
             let p = SCNPlane(width: CGFloat(w), height: CGFloat(l))
             let m = SCNMaterial()
             m.lightingModel = .lambert
-            m.diffuse.contents = grassImg
+            m.diffuse.contents = image
             m.diffuse.wrapS = .repeat
             m.diffuse.wrapT = .repeat
             m.diffuse.mipFilter = .linear
             m.diffuse.maxAnisotropy = 8
-            m.diffuse.contentsTransform = SCNMatrix4MakeScale(w, l, 1)
+            m.diffuse.contentsTransform = SCNMatrix4MakeScale(w / tile, l / tile, 1)
             p.materials = [m]
             let n = SCNNode(geometry: p)
             n.eulerAngles.x = -.pi / 2
-            n.simdPosition = SIMD3((x0 + x1) / 2, 0, (z0 + z1) / 2)
+            n.simdPosition = SIMD3((x0 + x1) / 2, y, (z0 + z1) / 2)
             n.castsShadow = false
-            env.addChildNode(n)
+            ground.addChildNode(n)
+            guard physics else { return }
             // Piso físico para los terrones que caen afuera del pozo
             let box = SCNBox(width: CGFloat(w), height: 1, length: CGFloat(l), chamferRadius: 0)
             let body = SCNPhysicsBody(type: .static, shape: SCNPhysicsShape(geometry: box, options: nil))
@@ -336,10 +340,30 @@ final class GameWorld: NSObject {
             pn.physicsBody = body
             groundPhysics.addChildNode(pn)
         }
-        ground(-far, Wf + far, -far, 0)
-        ground(-far, Wf + far, Df, Df + far)
-        ground(-far, 0, 0, Df)
-        ground(Wf, Wf + far, 0, Df)
+        // Pasto alrededor (cuatro rectángulos que dejan el hueco del lote)
+        let grass = TerrainAtlas.grassImage()
+        plane(-far, Wf + far, -far, 0, y: 0, image: grass, tile: 8, physics: true)
+        plane(-far, Wf + far, Df, Df + far, y: 0, image: grass, tile: 8, physics: true)
+        plane(-far, 0, 0, Df, y: 0, image: grass, tile: 8, physics: true)
+        plane(Wf, Wf + far, 0, Df, y: 0, image: grass, tile: 8, physics: true)
+        // Tierra apisonada del obrador alrededor del pozo
+        let dirt = TerrainAtlas.packedDirtImage()
+        plane(-apron, Wf + apron, -apron, 0, y: 0.012, image: dirt, tile: 4, physics: false)
+        plane(-apron, 0, 0, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)
+        plane(Wf, Wf + apron, 0, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)
+        plane(0, Wf, Df, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)
+
+        // Borde del lote: tablones de madera que marcan dónde se cava
+        let wood = Mat.color(0xD9A75E), wood2 = Mat.color(0xB9834A)
+        let t: CGFloat = 0.32
+        env.addChildNode(Prim.box(CGFloat(Wf) + 2 * t, 0.3, t, wood, chamfer: 0.06, at: SCNVector3(Wf / 2, 0.15, -Float(t) / 2)))
+        env.addChildNode(Prim.box(CGFloat(Wf) + 2 * t, 0.3, t, wood, chamfer: 0.06, at: SCNVector3(Wf / 2, 0.15, Df + Float(t) / 2)))
+        env.addChildNode(Prim.box(t, 0.3, CGFloat(Df), wood2, chamfer: 0.06, at: SCNVector3(-Float(t) / 2, 0.15, Df / 2)))
+        env.addChildNode(Prim.box(t, 0.3, CGFloat(Df), wood2, chamfer: 0.06, at: SCNVector3(Wf + Float(t) / 2, 0.15, Df / 2)))
+        let stake = Mat.color(0xFF7B1C)
+        for (cx, cz) in [(Float(-0.2), Float(-0.2)), (Wf + 0.2, -0.2), (-0.2, Df + 0.2), (Wf + 0.2, Df + 0.2)] {
+            env.addChildNode(Prim.box(0.3, 0.9, 0.3, stake, chamfer: 0.06, at: SCNVector3(cx, 0.45, cz)))
+        }
 
         // Vereda y calle adelante del lote
         let roadZ = Df + 6.2
@@ -351,6 +375,8 @@ final class GameWorld: NSObject {
                                   at: SCNVector3(Wf / 2, 0.0, roadZ)))
         env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.24, 0.3, Mat.color(0xBFB8A8), chamfer: 0.03,
                                   at: SCNVector3(Wf / 2, 0.08, roadZ + 3.1)))
+        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.16, 2.0, Mat.color(0xDCD4C2), chamfer: 0.02,
+                                  at: SCNVector3(Wf / 2, 0.06, roadZ + 4.3)))
         var x: Float = -far
         let dash = Mat.unlit(UIColor(hex: 0xF4E7B0), key: "dash")
         while x < Wf + far {
@@ -359,8 +385,7 @@ final class GameWorld: NSObject {
         }
         truckPark = SIMD3(Wf * 0.5 + 1, 0.05, roadZ - 1.3)
 
-        // Alambrado alrededor del obrador (atrás y a los costados)
-        let yardX0: Float = -6, yardX1 = Wf + 6, yardZ0: Float = -6.5
+        // Alambrado del obrador (atrás y a los costados)
         var fx = yardX0 + 2
         while fx <= yardX1 - 2 + 0.01 {
             let f = ModelLibrary.instance("fence", fit: .length(4))
@@ -379,76 +404,89 @@ final class GameWorld: NSObject {
             fz += 4
         }
 
-        // Casas del barrio
+        // Casas del barrio (lejos del pozo, alrededor)
         let houseNames = ["house_1", "house_2", "house_3"]
         var k = 0
-        var hx: Float = -22
-        while hx < Wf + 24 {
-            let h = ModelLibrary.instance(houseNames[k % 3], fit: .height(Float(7.5 + Double(k % 2) * 1.2)))
+        var hx: Float = -34
+        while hx < Wf + 36 {
+            let h = ModelLibrary.instance(houseNames[k % 3], fit: .height(Float(7.5 + Double(k % 2) * 1.3)))
             h.simdPosition = SIMD3(hx, 0, yardZ0 - 10)
+            h.eulerAngles.y = Float(k % 2) * 0.08
             env.addChildNode(h)
-            hx += 14
+            hx += 15
             k += 1
         }
-        for (i, z) in [Df * 0.15, Df * 0.75].enumerated() {
+        for (i, z) in [Df * 0.1, Df * 0.75].enumerated() {
             let a = ModelLibrary.instance(houseNames[(i + 1) % 3], fit: .height(7.5))
-            a.simdPosition = SIMD3(yardX0 - 11, 0, z)
+            a.simdPosition = SIMD3(yardX0 - 12, 0, z)
             a.eulerAngles.y = .pi / 2
             env.addChildNode(a)
             let b = ModelLibrary.instance(houseNames[(i + 2) % 3], fit: .height(8))
-            b.simdPosition = SIMD3(yardX1 + 11, 0, z + 3)
+            b.simdPosition = SIMD3(yardX1 + 12, 0, z + 3)
             b.eulerAngles.y = -.pi / 2
             env.addChildNode(b)
         }
-        for (i, hx2) in [Wf * 0.5 - 16, Wf * 0.5, Wf * 0.5 + 16].enumerated() {
+        for (i, hx2) in [Wf * 0.5 - 30, Wf * 0.5 - 15, Wf * 0.5, Wf * 0.5 + 15, Wf * 0.5 + 30].enumerated() {
             let h = ModelLibrary.instance(houseNames[i % 3], fit: .height(7.5))
-            h.simdPosition = SIMD3(hx2, 0, roadZ + 12)
+            h.simdPosition = SIMD3(hx2, 0, roadZ + 13)
             h.eulerAngles.y = .pi
             env.addChildNode(h)
         }
 
-        // Árboles
-        let treeSpots: [(Float, Float, Float)] = [
-            (yardX0 - 4, yardZ0 - 2, 1.0), (yardX1 + 4, yardZ0 - 3, 1.15), (Wf * 0.5 - 7, yardZ0 - 4, 0.9),
-            (Wf * 0.5 + 8, yardZ0 - 4.5, 1.05), (yardX0 - 5, Df * 0.45, 1.1), (yardX1 + 5, Df * 0.5, 0.95),
-            (yardX0 - 3, Df + 1.2, 0.85), (yardX1 + 3, Df + 1.0, 1.0), (-30, yardZ0 - 6, 1.2),
-            (Wf + 30, yardZ0 - 6, 1.1), (Wf * 0.5 - 8, roadZ + 6, 1.0), (Wf * 0.5 + 8, roadZ + 6, 1.1),
+        // Árboles y arbustos
+        var rng = SeededRNG(seed: UInt64(W * 31 + D))
+        var trees: [(Float, Float)] = [
+            (yardX0 - 4, yardZ0 - 3), (yardX1 + 4, yardZ0 - 4), (Wf * 0.5 - 8, yardZ0 - 5), (Wf * 0.5 + 7, yardZ0 - 4),
+            (yardX0 - 5, Df * 0.45), (yardX1 + 5, Df * 0.5), (yardX0 - 3, Df + 1.5), (yardX1 + 3, Df + 1.2),
+            (-30, yardZ0 - 7), (Wf + 30, yardZ0 - 7), (Wf * 0.5 - 9, roadZ + 6.5), (Wf * 0.5 + 9, roadZ + 6.5),
+            (yardX0 - 16, yardZ0 - 2), (yardX1 + 16, yardZ0 - 1), (yardX0 - 7, Df + 1.6), (yardX1 + 8, Df + 1.4),
         ]
-        for (i, t) in treeSpots.enumerated() {
+        for _ in 0..<10 {
+            trees.append((Float.random(in: -60 ... -18, using: &rng), Float.random(in: -50...Df, using: &rng)))
+            trees.append((Float.random(in: (Wf + 18)...(Wf + 60), using: &rng), Float.random(in: -50...Df, using: &rng)))
+        }
+        for (i, t) in trees.enumerated() {
             let tr = ModelLibrary.instance("tree_\(i % 3 + 1)", fit: .height(6.5))
             tr.simdPosition = SIMD3(t.0, 0, t.1)
-            tr.scale = SCNVector3(t.2, t.2, t.2)
+            let sc = Float.random(in: 0.8...1.25, using: &rng)
+            tr.scale = SCNVector3(sc, sc, sc)
             tr.eulerAngles.y = Float(i) * 1.7
             env.addChildNode(tr)
         }
-
-        // Obrador: tanque de agua, ladrillos, conos, carretilla
-        let tank = ModelLibrary.instance("water_tank", fit: .height(7))
-        tank.simdPosition = SIMD3(yardX0 + 1.8, 0, yardZ0 + 2.2)
-        env.addChildNode(tank)
-        for (i, z) in [Df - 2.5, Df - 5.5].enumerated() {
-            let b = ModelLibrary.instance("bricks", fit: .length(2.2))
-            b.simdPosition = SIMD3(yardX1 - 2.6, 0, z)
-            b.eulerAngles.y = Float(i) * 0.4 + 0.2
+        for i in 0..<10 {
+            let b = ModelLibrary.instance("bush", fit: .height(1.3))
+            let side = i % 2 == 0 ? yardX0 - 1.2 : yardX1 + 1.2
+            b.simdPosition = SIMD3(side, 0, yardZ0 + 3 + Float(i / 2) * (Df + 6) / 5)
+            b.eulerAngles.y = Float(i) * 2.1
             env.addChildNode(b)
         }
-        for cx in [0.6, Float(Wf) - 0.6, truckPark.x - 6, truckPark.x + 6] {
-            let c = ModelLibrary.instance("cone", fit: .height(1.0))
-            c.simdPosition = SIMD3(cx, 0.14, Df + 1.4)
-            env.addChildNode(c)
-        }
-        let wb = ModelLibrary.instance("wheelbarrow", fit: .length(2.0))
-        wb.simdPosition = SIMD3(-2.8, 0, Df - 1.5)
-        wb.eulerAngles.y = 0.7
-        env.addChildNode(wb)
 
-        // Nubes (lejos, siempre mirando a la cámara)
-        let flat = env.flattenedClone()
-        flat.castsShadow = true
-        world.addChildNode(flat)
-        envNode = flat
+        // Obrador: casilla, baño químico, tanque, ladrillos, arena, caños, conos, carretilla
+        func put(_ name: String, _ fit: ModelLibrary.Fit, _ px: Float, _ pz: Float, yaw: Float = 0) {
+            let n = ModelLibrary.instance(name, fit: fit)
+            n.simdPosition = SIMD3(px, 0, pz)
+            n.eulerAngles.y = yaw
+            env.addChildNode(n)
+        }
+        put("site_office", .length(6), yardX1 - 4.2, yardZ0 + 2.0)
+        put("toilet", .height(2.3), yardX0 + 1.4, yardZ0 + 1.4, yaw: 0.3)
+        put("toilet", .height(2.3), yardX0 + 2.8, yardZ0 + 1.3, yaw: 0.1)
+        put("water_tank", .height(7), yardX0 + 2.0, Df * 0.3)
+        put("bricks", .length(2.2), yardX1 - 1.8, Df - 2.5, yaw: 0.2)
+        put("bricks", .length(2.2), yardX1 - 1.8, Df - 5.2, yaw: 0.5)
+        put("sand", .length(4), yardX1 - 2.2, Df * 0.32)
+        put("pipes", .length(4), yardX0 + 1.8, Df - 3.5)
+        put("wheelbarrow", .length(2.0), -4.6, Df + 0.2, yaw: 0.7)
+        for cx in [-1.4, Wf + 1.4, truckPark.x - 6, truckPark.x + 6] {
+            put("cone", .height(1.0), cx, Df + 1.6)
+        }
+
+        holder.addChildNode(ground)
+        holder.addChildNode(MeshMerge.merge(env))
+        addClouds(to: holder)
+        world.addChildNode(holder)
         world.addChildNode(groundPhysics)
-        addClouds(to: flat)
+        envNode = holder
     }
 
     private func addClouds(to node: SCNNode) {
@@ -468,8 +506,7 @@ final class GameWorld: NSObject {
             n.simdPosition = SIMD3(Float.random(in: -120...160, using: &rng), Float.random(in: 38...70, using: &rng),
                                    Float.random(in: -240 ... -150, using: &rng))
             n.constraints = [SCNBillboardConstraint()]
-            world.addChildNode(n)
-            n.name = "cloud"
+            node.addChildNode(n)
         }
     }
 
@@ -508,18 +545,7 @@ final class GameWorld: NSObject {
         }
         moundBase = SIMD3((lo.x + hi.x) / 2, lo.y + (hi.y - lo.y) * 0.22, (lo.z + hi.z) / 2)
         moundSize = SIMD3((hi.x - lo.x) * 0.47, (hi.y - lo.y) * 0.95, (hi.z - lo.z) * 0.43)
-        let s = SCNSphere(radius: 1)
-        s.isGeodesic = true
-        s.segmentCount = 5
-        let m = SCNMaterial()
-        m.lightingModel = .lambert
-        m.diffuse.contents = Art.image("block_tierra_2") ?? UIColor(hex: 0x8A5A33)
-        m.diffuse.wrapS = .repeat
-        m.diffuse.wrapT = .repeat
-        m.diffuse.contentsTransform = SCNMatrix4MakeScale(3, 3, 1)
-        m.multiply.contents = UIColor(white: 0.92, alpha: 1)
-        s.materials = [m]
-        mound.geometry = s
+        mound.geometry = Self.heapGeometry()
         mound.castsShadow = true
         mound.simdPosition = moundBase
         mound.isHidden = true
@@ -532,6 +558,51 @@ final class GameWorld: NSObject {
             truckRig.addChildNode(mound)
         }
         shownFill = -1
+    }
+
+    /// Pila de tierra (malla de alturas con bultos), de -1…1 en X/Z y altura 1.
+    private static func heapGeometry() -> SCNGeometry {
+        let nx = 18, nz = 12
+        func h(_ u: Float, _ v: Float) -> Float {
+            let r = min(1, sqrt(u * u + v * v * 1.1))
+            let base = max(0, 1 - pow(r, 2.4))
+            let bumps = 0.1 * sin(u * 7 + 1) * cos(v * 6) + 0.06 * sin(u * 13 + v * 9) + 0.05 * cos(v * 11 - u * 4)
+            return max(0, base * (1 + bumps)) + (r < 0.97 ? 0.04 : 0)
+        }
+        var pos: [Float] = [], nor: [Float] = [], uv: [Float] = [], col: [Float] = []
+        var idx: [UInt32] = []
+        let e: Float = 0.02
+        for j in 0...nz {
+            for i in 0...nx {
+                let u = -1 + 2 * Float(i) / Float(nx), v = -1 + 2 * Float(j) / Float(nz)
+                let y = h(u, v)
+                pos += [u, y, v]
+                let n = simd_normalize(SIMD3<Float>(-(h(u + e, v) - h(u - e, v)) / (2 * e), 1,
+                                                    -(h(u, v + e) - h(u, v - e)) / (2 * e)))
+                nor += [n.x, n.y, n.z]
+                uv += [u * 2, v * 2]
+                let shade = 0.72 + 0.3 * y + 0.06 * sin(u * 23 + v * 17)
+                col += [shade, shade * 0.97, shade * 0.95, 1]
+            }
+        }
+        for j in 0..<nz {
+            for i in 0..<nx {
+                let a = UInt32(j * (nx + 1) + i), b = a + 1, c = a + UInt32(nx + 1), d = c + 1
+                idx += [a, c, b, b, c, d]
+            }
+        }
+        let g = SCNGeometry(sources: [MeshMerge.source(pos, .vertex, 3), MeshMerge.source(nor, .normal, 3),
+                                      MeshMerge.source(uv, .texcoord, 2), MeshMerge.source(col, .color, 4)],
+                            elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+        let m = SCNMaterial()
+        m.lightingModel = .lambert
+        m.diffuse.contents = Art.image("hole_bg") ?? UIColor(hex: 0x7A4E2C)
+        m.diffuse.wrapS = .repeat
+        m.diffuse.wrapT = .repeat
+        m.multiply.contents = UIColor(red: 1.0, green: 0.82, blue: 0.62, alpha: 1)
+        m.isDoubleSided = true
+        g.materials = [m]
+        return g
     }
 
     private func updateTruck(dt: Float) {
@@ -585,9 +656,8 @@ final class GameWorld: NSObject {
         if abs(shownFill - target) > 0.002 {
             shownFill = shownFill < 0 ? target : shownFill + (target - shownFill) * min(1, dt * 8)
             mound.isHidden = shownFill < 0.01
-            let f = max(0.02, shownFill)
-            mound.scale = SCNVector3(moundSize.x * (0.55 + 0.45 * min(1, f * 2)), moundSize.y * f + 0.05,
-                                     moundSize.z * (0.6 + 0.4 * min(1, f * 2)))
+            let f = max(0.03, shownFill)
+            mound.scale = SCNVector3(moundSize.x, moundSize.y * f, moundSize.z)
         }
     }
 
@@ -759,8 +829,7 @@ final class GameWorld: NSObject {
             root.eulerAngles.y = yaw
             let body = SCNNode()
             root.addChildNode(body)
-            let model = ModelLibrary.instance("worker", fit: .height(2.4))
-            body.addChildNode(model)
+            var model = ModelLibrary.instance("worker", fit: .height(2.4))
             var animated = false
             model.enumerateHierarchy { node, _ in
                 for key in node.animationKeys {
@@ -772,6 +841,8 @@ final class GameWorld: NSObject {
                     }
                 }
             }
+            if !animated { model = MeshMerge.merge(model) }
+            body.addChildNode(model)
             if !animated {
                 // Pala en las manos
                 let shovel = ModelLibrary.instance("tool_shovel", fit: .height(1.9))
@@ -801,7 +872,7 @@ final class GameWorld: NSObject {
     // MARK: Efectos (terrones físicos, polvo, chispas, destellos)
 
     private func setupEffects() {
-        let colors: [UInt32] = [0x9A6A3F, 0xD9BF8A, 0x8C929C, 0xFFD23F]
+        let colors: [UInt32] = [0x8A5A33, 0xC9A66B, 0x7C828C, 0xFFD23F]
         let images = ["block_tierra_1", "block_tosca_1", "block_piedra_1", "block_tesoro_1"]
         for (i, c) in colors.enumerated() {
             let g = SCNBox(width: 0.38, height: 0.38, length: 0.38, chamferRadius: 0.07)
@@ -856,9 +927,9 @@ final class GameWorld: NSObject {
         p.particleLifeSpan = 0.75
         p.particleLifeSpanVariation = 0.3
         p.particleImage = image
-        p.particleSize = 0.55
-        p.particleSizeVariation = 0.3
-        p.particleColor = color.withAlphaComponent(0.85)
+        p.particleSize = 0.38
+        p.particleSizeVariation = 0.2
+        p.particleColor = color.withAlphaComponent(0.75)
         p.particleColorVariation = SCNVector4(0, 0, 0.12, 0)
         p.particleVelocity = 3.2
         p.particleVelocityVariation = 2.2

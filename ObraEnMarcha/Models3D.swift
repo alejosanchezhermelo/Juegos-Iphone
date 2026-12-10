@@ -215,10 +215,7 @@ enum ModelLibrary {
     // MARK: Reemplazos hechos con primitivas
 
     static func fallback(_ name: String) -> SCNNode {
-        let n = rawFallback(name)
-        // Las piezas que no se animan por dentro se aplanan en un solo nodo (menos llamadas de dibujo)
-        let animatedParts = ["truck", "machine_skidsteer", "machine_backhoe", "machine_excavator"]
-        return animatedParts.contains(name) ? n : n.flattenedClone()
+        rawFallback(name)
     }
 
     private static func rawFallback(_ name: String) -> SCNNode {
@@ -244,6 +241,11 @@ enum ModelLibrary {
         case "gold_nugget": return makeNugget()
         case "relic_coin": return makeCoin()
         case "relic_glyptodon": return makeGlyptodon()
+        case "site_office": return makeSiteOffice()
+        case "toilet": return makeToilet()
+        case "sand": return makeSand()
+        case "pipes": return makePipes()
+        case "bush": return makeBush()
         default: return Prim.box(1, 1, 1, Mat.color(0xFF00FF))
         }
     }
@@ -517,6 +519,64 @@ enum ModelLibrary {
         let c = Prim.cyl(0.5, 0.1, Mat.shiny(0xFFC93C), at: SCNVector3(0, 0.5, 0), segments: 18)
         c.eulerAngles.x = .pi / 2
         root.addChildNode(c)
+        return root
+    }
+
+    /// Casilla de obra (contenedor-oficina).
+    private static func makeSiteOffice() -> SCNNode {
+        let root = SCNNode()
+        let body = Mat.color(0xF2F2EC), trim = Mat.color(0x2F6FB8), glass = Mat.shiny(0x8CC8EE)
+        root.addChildNode(Prim.box(6.0, 2.6, 2.5, body, chamfer: 0.08, at: SCNVector3(0, 1.5, 0)))
+        root.addChildNode(Prim.box(6.1, 0.22, 2.6, trim, chamfer: 0.04, at: SCNVector3(0, 2.86, 0)))
+        root.addChildNode(Prim.box(6.1, 0.3, 2.6, trim, chamfer: 0.04, at: SCNVector3(0, 0.2, 0)))
+        root.addChildNode(Prim.box(0.95, 1.9, 0.1, trim, chamfer: 0.03, at: SCNVector3(-1.9, 1.3, 1.27)))
+        for x: CGFloat in [0.2, 1.9] {
+            root.addChildNode(Prim.box(1.2, 0.85, 0.1, glass, chamfer: 0.03, at: SCNVector3(x, 1.75, 1.27)))
+        }
+        root.addChildNode(Prim.box(1.2, 0.3, 0.5, Mat.color(0x9AA0A8), chamfer: 0.04, at: SCNVector3(-1.9, 0.15, 1.6)))
+        return root
+    }
+
+    /// Baño químico.
+    private static func makeToilet() -> SCNNode {
+        let root = SCNNode()
+        let blue = Mat.color(0x2F86D8), white = Mat.color(0xEDEDED)
+        root.addChildNode(Prim.box(1.2, 2.2, 1.2, blue, chamfer: 0.08, at: SCNVector3(0, 1.1, 0)))
+        root.addChildNode(Prim.box(1.3, 0.16, 1.3, white, chamfer: 0.06, at: SCNVector3(0, 2.25, 0)))
+        root.addChildNode(Prim.box(0.8, 1.7, 0.06, Mat.color(0x1F5FA8), chamfer: 0.02, at: SCNVector3(0, 1.0, 0.61)))
+        return root
+    }
+
+    private static func makeSand() -> SCNNode {
+        let root = SCNNode()
+        let sand = Mat.color(0xE2C27E)
+        let c = Prim.cone(1.8, 0.25, 1.3, sand, at: SCNVector3(0, 0.65, 0), segments: 9)
+        c.scale = SCNVector3(1.2, 1, 1)
+        root.addChildNode(c)
+        root.addChildNode(Prim.cone(1.0, 0.1, 0.8, Mat.color(0xD8B46C), at: SCNVector3(1.4, 0.4, 0.5), segments: 8))
+        return root
+    }
+
+    private static func makePipes() -> SCNNode {
+        let root = SCNNode()
+        let o = Mat.color(0xF07A2A), inner = Mat.color(0x6B3A1A)
+        let spots: [(CGFloat, CGFloat)] = [(-0.42, 0.4), (0.42, 0.4), (0, 1.12)]
+        for (x, y) in spots {
+            let p = Prim.cyl(0.4, 4, o, at: SCNVector3(x, y, 0), segments: 12)
+            p.eulerAngles.x = .pi / 2
+            root.addChildNode(p)
+            let h = Prim.cyl(0.3, 4.02, inner, at: SCNVector3(x, y, 0), segments: 10)
+            h.eulerAngles.x = .pi / 2
+            root.addChildNode(h)
+        }
+        return root
+    }
+
+    private static func makeBush() -> SCNNode {
+        let root = SCNNode()
+        root.addChildNode(Prim.sphere(0.9, Mat.color(0x4FA83C), at: SCNVector3(0, 0.6, 0), segments: 6))
+        root.addChildNode(Prim.sphere(0.65, Mat.color(0x63BD49), at: SCNVector3(0.7, 0.45, 0.2), segments: 6))
+        root.addChildNode(Prim.sphere(0.6, Mat.color(0x3E9A3C), at: SCNVector3(-0.6, 0.4, -0.1), segments: 6))
         return root
     }
 
