@@ -1,2 +1,4 @@
-Modelos listos en ObraEnMarcha/Models (30 .usdz). Ver art3d/MODELS.md y art3d/LICENSES.md.
-Segunda pasada de calidad en curso: se sobrescriben los mismos archivos/nodos.
+Modelos listos en ObraEnMarcha/Models (37 .usdz, Y arriba, metros, frente +X). Ver art3d/MODELS.md y art3d/LICENSES.md.
+Segunda pasada de calidad: TERMINADA (truck, machine_excavator, machine_skidsteer, machine_backhoe, wheelbarrow, props, worker* -> Quaternius con esqueleto).
+Escalera de herramientas agregada: tool_hand, tool_jackhammer, dynamite, dynamite_bundle, detonator, machine_bucketwheel (+ dirt_pile extra).
+Obrero anterior (Kenney, nodos rigidos) como respaldo en art3d/fallback_worker_kenney/.

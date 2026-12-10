@@ -113,7 +113,7 @@ def tool_jackhammer():
     bpy.context.view_layer.update()
     C.bake_rot_scale([bit])
     C.set_origin(bit, (0, 0, B))
-    V.finish()
+    V.finish([bit])                             # centre on the tool axis (the hose sticks out behind)
     C.export_usdz('tool_jackhammer')
 
 

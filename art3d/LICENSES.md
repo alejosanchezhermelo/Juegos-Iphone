@@ -24,7 +24,7 @@ CC0) http://creativecommons.org/publicdomain/zero/1.0/"*.
 
 ## Modelos propios (hechos por script en Blender para este proyecto)
 
-Creados desde cero con `bpy` (`art3d/scripts/build_vehicles.py`, `build_props.py`,
+Creados desde cero con `bpy` (`art3d/scripts/build_vehicles.py`, `build_props.py`, `build_tools.py`,
 `build_worker_q.py` para los clips "dig" y "swing"); se publican como **CC0 1.0** igual que el resto:
 
 - `truck.usdz` (camión volcador, ruedas propias con llanta y dibujo)
@@ -32,6 +32,8 @@ Creados desde cero con `bpy` (`art3d/scripts/build_vehicles.py`, `build_props.py
 - `wheelbarrow.usdz` (rueda Kenney), `dirt_pile.usdz` (extra), `fence.usdz`, `water_tank.usdz`, `bricks.usdz`
 - `relic_glyptodon.usdz`, `relic_coin.usdz`, `gold_nugget.usdz`
 - animaciones `worker_dig.usdz` y `worker_swing.usdz` (sobre el personaje de Quaternius)
+- escalera de herramientas: `tool_hand.usdz`, `tool_jackhammer.usdz`, `dynamite.usdz`,
+  `dynamite_bundle.usdz`, `detonator.usdz`, `machine_bucketwheel.usdz` (`art3d/scripts/build_tools.py`)
 
 Herramientas: Blender 4.2.3 LTS (GPL, sólo como herramienta; no afecta la licencia de los
 modelos), usd-core (Pixar USD, Apache-2.0-modificada, sólo como herramienta), Pillow.

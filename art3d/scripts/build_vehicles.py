@@ -62,10 +62,16 @@ def mound(name, size, base_center, material=None, seed=1):
         if z <= 0.02:
             v.co.x *= 1.04
             v.co.y *= 1.04
-    for f in bm.faces:                      # scattered darker clods
-        f.material_index = 1 if (noise.noise(f.calc_center_median() * 6.0 + off) > 0.38) else 0
+    # scattered darker clods: small rounded lumps half-buried in the surface
+    tops = [v.co.copy() for v in bm.verts if v.co.z > 0.12]
+    rnd.shuffle(tops)
+    for c in tops[:14]:
+        r = rnd.uniform(0.05, 0.09)
+        res = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r)
+        bmesh.ops.translate(bm, vec=c * 0.985, verts=res['verts'])
+        for f in {f for v in res['verts'] for f in v.link_faces}:
+            f.material_index = 1
     C.xform_bm(bm, (0, 0, 0), (0, 0, 0), (size[0] / 2, size[1] / 2, size[2]))
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
     ob = C._new_obj(name, bm, [material or M('dirt', '9B6A45'), M('dirt_dark', '7A4F33')])
     C.smooth(ob, math.radians(70))
     ob.location = base_center

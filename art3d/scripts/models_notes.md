@@ -63,6 +63,27 @@ let truck = scene.rootNode.childNode(withName: "truck", recursively: true)!
 - **machine_skidsteer:** `arm` (brazos de carga, pivote atrás arriba; positivo en Z = sube) → `bucket`
   (positivo en Z = levanta el filo / "curl"). `chassis` fijo.
 
+## Escalera de herramientas (mano → pala → pico → martillo → minicargadora → retro → dinamita → excavadora → rotopala)
+
+- **tool_hand** (0,27 m): guante de trabajo amarillo con puño naranja, índice apuntando a **+X**, palma
+  hacia abajo. Un solo nodo `hand`. Para usarlo como cursor, ubicar la punta del índice
+  (≈ +0,13 m en X, 0,05 m en Y) sobre el punto apuntado.
+- **tool_shovel**, **tool_pickaxe**: Kenney Survival Kit (ver arriba).
+- **tool_jackhammer** (1,11 m de alto, apoyado en la punta): `body` (cuerpo, manija en T, manguera)
+  y **`bit`** (cincel). El origen de `bit` está en el mandril: para el golpeteo animar
+  `bit.position.y` entre 0 y −0,03 m, y/o sacudir todo el nodo raíz unos milímetros.
+- **dynamite** (cartucho rojo 0,20 m + mecha, 0,29 m en total) y **dynamite_bundle** (atado de 3 con
+  cinta negra y una mecha común). La chispa de la punta es el material `spark` (naranja): se puede
+  animar su `emission`. Un solo nodo cada uno.
+- **detonator** (caja de madera 0,26 × 0,20 × 0,20 m): `body` y **`plunger`** (barra en T + vástago).
+  El origen de `plunger` está en la tapa de la caja: **bajar `plunger.position.y` −0,14 m** = detonar.
+- **machine_bucketwheel** (rotopala, 39 × 23,7 × 13,3 m): `undercarriage` (dos orugas, fijo) →
+  `upper` (superestructura con casa de máquinas, mástil en A, contrapeso; gira en **Y**) →
+  **`boom`** (pluma de celosía con cinta transportadora, cabina del operador; pivote en la bisagra,
+  gira en **Z**, positivo = sube la rueda) → **`wheel`** (rueda de 12 cangilones, Ø 10,6 m, origen en
+  el cubo; **gira en Z local**: `wheel.eulerAngles.z -= ω·dt` corta hacia adelante). Con su tamaño
+  real conviene cámara alejada o escalar el nodo raíz (p. ej. 0,5) si no entra en el lote.
+
 ## Obrero (worker) y animaciones
 
 Personaje *Worker_Male* del *Ultimate Animated Character Pack* de **Quaternius** (CC0): proporciones

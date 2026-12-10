@@ -8,6 +8,7 @@ blender -b --python "$D/build_kenney.py"
 blender -b --python "$D/build_vehicles.py"
 blender -b --python "$D/build_worker_q.py"   # Quaternius worker (UsdSkel). Kenney fallback: MODELS_OUT=art3d/fallback_worker_kenney blender -b --python build_worker.py
 blender -b --python "$D/build_props.py"
+blender -b --python "$D/build_tools.py"
 blender -b --python "$D/verify.py"
 blender -b --python "$D/scene_preview.py"
 python3 -I "$D/report.py"

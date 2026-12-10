@@ -1,34 +1,43 @@
 """Write art3d/MODELS.md from the exported .usdz files (system python: pip install usd-core)."""
 import os, glob
-from pxr import Usd, UsdGeom, UsdShade
+from pxr import Usd, UsdGeom, UsdShade, UsdSkel, Gf
 
 ROOT = '/home/user/Juegos-Iphone'
 OUT = ROOT + '/ObraEnMarcha/Models'
 MD = ROOT + '/art3d/MODELS.md'
 
 ORDER = ['truck', 'worker', 'worker_idle', 'worker_walk', 'worker_run', 'worker_dig', 'worker_work', 'worker_swing',
-         'worker_pickup', 'worker_cheer', 'worker_carry', 'tool_shovel', 'tool_pickaxe', 'wheelbarrow',
-         'machine_skidsteer', 'machine_backhoe', 'machine_excavator', 'house_1', 'house_2', 'house_3', 'tree_1',
+         'worker_pickup', 'worker_cheer', 'worker_carry', 'tool_hand', 'tool_shovel', 'tool_pickaxe', 'tool_jackhammer',
+         'dynamite', 'dynamite_bundle', 'detonator', 'wheelbarrow', 'dirt_pile',
+         'machine_skidsteer', 'machine_backhoe', 'machine_excavator', 'machine_bucketwheel', 'house_1', 'house_2', 'house_3', 'tree_1',
          'tree_2', 'tree_3', 'fence', 'water_tank', 'cone', 'bricks', 'relic_glyptodon', 'relic_coin', 'gold_nugget']
 SOURCE = {
-    'truck': 'propio (Blender) + ruedas Kenney Car Kit', 'worker': 'Kenney Mini Characters (rig rígido + clip dig propio)',
+    'truck': 'propio (Blender)', 'worker': 'Quaternius Ultimate Animated Character (Worker_Male, UsdSkel) + clips dig/swing propios + pala Kenney',
     'tool_shovel': 'Kenney Survival Kit', 'tool_pickaxe': 'Kenney Survival Kit',
-    'wheelbarrow': 'propio + rueda Kenney Car Kit', 'machine_skidsteer': 'propio + ruedas Kenney Car Kit',
+    'wheelbarrow': 'propio + rueda Kenney Car Kit', 'machine_skidsteer': 'propio',
     'machine_backhoe': 'Kenney Car Kit tractor-shovel (recoloreado) + brazo propio', 'machine_excavator': 'propio',
     'house_1': 'Kenney City Kit Suburban (building-type-g, techo teja)', 'house_2': 'Kenney City Kit Suburban (building-type-m)',
     'house_3': 'Kenney City Kit Suburban (building-type-i)', 'tree_1': 'Kenney Road Block Kit (tree)',
     'tree_2': 'Kenney Nature Kit (tree_thin, recoloreado "eucalipto")', 'tree_3': 'Kenney Nature Kit (tree_palmDetailedTall, palmera)',
     'fence': 'propio (alambrado olímpico)', 'water_tank': 'propio (tanque elevado)', 'cone': 'Kenney Car Kit (cone)',
     'bricks': 'propio (pallet de ladrillos huecos)', 'relic_glyptodon': 'propio (caparazón fósil)', 'relic_coin': 'propio',
-    'gold_nugget': 'propio',
+    'gold_nugget': 'propio', 'dirt_pile': 'propio (montículo orgánico, extra)',
+    'tool_hand': 'propio (guante de trabajo, cursor)', 'tool_jackhammer': 'propio (martillo neumático)',
+    'dynamite': 'propio', 'dynamite_bundle': 'propio (atado de 3)', 'detonator': 'propio (detonador de émbolo)',
+    'machine_bucketwheel': 'propio (rotopala)',
 }
 KEY = ('wheel', 'dump_bed', 'dump_load', 'arm', 'stick', 'bucket', 'upper', 'undercarriage', 'loader', 'load',
-       'chassis', 'body', 'hips', 'torso', 'head', 'leg_', 'hand_right', 'held_tool', 'rear_frame')
+       'chassis', 'body', 'held_tool', 'rear_frame', 'bit', 'plunger', 'boom', 'rig', 'skeleton')
 
 
 def info(path):
     st = Usd.Stage.Open(path)
-    cache = UsdGeom.BBoxCache(Usd.TimeCode(0), ['default', 'render'])
+    t = Usd.TimeCode(0)
+    if any(p.IsA(UsdSkel.Root) for p in st.Traverse()):     # skinned: bake in memory (never saved)
+        t0 = st.GetStartTimeCode()
+        UsdSkel.BakeSkinning(st.Traverse(), Gf.Interval(t0, t0))
+        t = Usd.TimeCode(t0)
+    cache = UsdGeom.BBoxCache(t, ['default', 'render'])
     rng = cache.ComputeWorldBound(st.GetPseudoRoot()).ComputeAlignedRange()
     mn, mx = rng.GetMin(), rng.GetMax()
     tris, mats, nodes, texs = 0, set(), [], set()

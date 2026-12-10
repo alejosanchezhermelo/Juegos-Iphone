@@ -916,7 +916,7 @@ final class GameWorld: NSObject {
             root.eulerAngles.y = yaw
             let body = SCNNode()
             root.addChildNode(body)
-            let model = ModelLibrary.freshInstance("worker_dig", fit: .height(2.8))
+            let model = ModelLibrary.freshInstance("worker_dig", fit: .height(3.1))
             var animated = false
             model.enumerateHierarchy { node, _ in
                 for key in node.animationKeys {
@@ -1048,7 +1048,12 @@ final class GameWorld: NSObject {
         }
         let soft = Art.softCircle(64)
         for c in colors {
-            dustSystems.append(makeDust(color: UIColor(hex: c), image: soft))
+            // Polvo más claro que la tierra (si no, queda como manchas oscuras)
+            let base = UIColor(hex: c)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            base.getRed(&r, green: &g, blue: &b, alpha: &a)
+            let light = UIColor(red: r * 0.6 + 0.4 * 0.93, green: g * 0.6 + 0.4 * 0.86, blue: b * 0.6 + 0.4 * 0.75, alpha: 1)
+            dustSystems.append(makeDust(color: light, image: soft))
         }
         sparkSystem = makeSparks(image: Art.softCircle(32, color: UIColor(hex: 0xFFE9A0)))
         goldSystem = makeGold(image: Art.star(64, color: UIColor(hex: 0xFFE27A)))
@@ -1076,7 +1081,7 @@ final class GameWorld: NSObject {
         p.particleImage = image
         p.particleSize = 0.3
         p.particleSizeVariation = 0.2
-        p.particleColor = color.withAlphaComponent(0.75)
+        p.particleColor = color.withAlphaComponent(0.5)
         p.particleColorVariation = SCNVector4(0, 0, 0.12, 0)
         p.particleVelocity = 3.2
         p.particleVelocityVariation = 2.2
@@ -1088,7 +1093,7 @@ final class GameWorld: NSObject {
         p.sortingMode = .none
         p.isLightingEnabled = false
         p.emitterShape = SCNSphere(radius: 0.45)
-        p.propertyControllers = [.opacity: fade([0.9, 0.6, 0], [0, 0.5, 1])]
+        p.propertyControllers = [.opacity: fade([0.8, 0.4, 0], [0, 0.4, 1])]
         return p
     }
 
