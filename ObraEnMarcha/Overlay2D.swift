@@ -145,7 +145,7 @@ final class OverlayScene: SKScene {
         let hand = SKSpriteNode(texture: tex("hand") {
             Art.symbol("hand.point.up.left.fill", size: 44, color: .white) ?? Art.softCircle(40)
         })
-        hand.size = CGSize(width: 48, height: 52)
+        hand.size = CGSize(width: 34, height: 37)
         hand.anchorPoint = CGPoint(x: 0.3, y: 0.9)
         let shadow = SKSpriteNode(texture: hand.texture)
         shadow.size = hand.size
@@ -159,14 +159,15 @@ final class OverlayScene: SKScene {
         handGroup.addChild(hand)
         n.addChild(handGroup)
         let label = SKLabelNode()
-        label.attributedText = GameFont.outlined("¡Arrastrá el dedo para cavar!", size: 22, color: .white, width: -6)
-        label.position = CGPoint(x: 0, y: 70)
+        label.attributedText = GameFont.outlined("Arrastrá el dedo sobre la tierra para cavar", size: 16,
+                                                 color: .white, width: -6)
+        label.position = CGPoint(x: 0, y: -34)
         n.addChild(label)
         let swipe = SKAction.sequence([
-            .moveBy(x: -60, y: 0, duration: 0),
-            .moveBy(x: 120, y: -20, duration: 0.9),
-            .moveBy(x: -120, y: 20, duration: 0.9),
-            .moveBy(x: 60, y: 0, duration: 0),
+            .moveBy(x: -45, y: 0, duration: 0),
+            .moveBy(x: 90, y: -12, duration: 0.9),
+            .moveBy(x: -90, y: 12, duration: 0.9),
+            .moveBy(x: 45, y: 0, duration: 0),
         ])
         handGroup.run(.repeatForever(swipe))
         label.run(.repeatForever(.sequence([.scale(to: 1.06, duration: 0.45), .scale(to: 1.0, duration: 0.45)])))

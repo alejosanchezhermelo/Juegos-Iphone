@@ -441,7 +441,7 @@ final class GameWorld: NSObject {
             (-30, yardZ0 - 7), (Wf + 30, yardZ0 - 7), (Wf * 0.5 - 9, roadZ + 6.5), (Wf * 0.5 + 9, roadZ + 6.5),
             (yardX0 - 16, yardZ0 - 2), (yardX1 + 16, yardZ0 - 1), (yardX0 - 7, Df + 1.6), (yardX1 + 8, Df + 1.4),
         ]
-        for _ in 0..<10 {
+        for _ in 0..<4 {
             trees.append((Float.random(in: -60 ... -18, using: &rng), Float.random(in: -50...Df, using: &rng)))
             trees.append((Float.random(in: (Wf + 18)...(Wf + 60), using: &rng), Float.random(in: -50...Df, using: &rng)))
         }
@@ -941,23 +941,20 @@ final class GameWorld: NSObject {
         p.sortingMode = .none
         p.isLightingEnabled = false
         p.emitterShape = SCNSphere(radius: 0.45)
-        p.propertyControllers = [
-            .opacity: fade([0.9, 0.7, 0], [0, 0.5, 1]),
-            .size: fade([0.6, 1.4, 1.9], [0, 0.5, 1]),
-        ]
+        p.propertyControllers = [.opacity: fade([0.9, 0.6, 0], [0, 0.5, 1])]
         return p
     }
 
     private func makeSparks(image: UIImage) -> SCNParticleSystem {
         let p = SCNParticleSystem()
         p.loops = false
-        p.birthRate = 500
+        p.birthRate = 300
         p.emissionDuration = 0.04
         p.particleLifeSpan = 0.35
         p.particleLifeSpanVariation = 0.15
         p.particleImage = image
-        p.particleSize = 0.16
-        p.particleColor = UIColor(hex: 0xFFE08A)
+        p.particleSize = 0.12
+        p.particleColor = UIColor(hex: 0xFFC94A)
         p.particleVelocity = 9
         p.particleVelocityVariation = 4
         p.spreadingAngle = 80
@@ -1184,7 +1181,9 @@ final class GameWorld: NSObject {
         // Ayuda inicial
         if !everTouched && game.progress < 0.02 && t - startTime > 1.5 && game.offlineEarnings == 0
             && game.demoMode != "partida" && !game.showObraComplete {
-            overlay.showHint(at: CGPoint(x: size.width / 2, y: hudTop + (hudBottom - hudTop) * 0.45))
+            // Abajo del lote, sobre el borde de adelante (sin tapar la tierra)
+            let front = screen(SIMD3(Float(W) * 0.5, 0, Float(D) - 1.5))
+            overlay.showHint(at: CGPoint(x: size.width / 2, y: front.y))
         }
     }
 

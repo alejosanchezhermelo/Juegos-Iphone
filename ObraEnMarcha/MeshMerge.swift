@@ -32,6 +32,27 @@ enum MeshMerge {
             }
             let vc = vs.componentsPerVector
             let count = vs.vectorCount
+            // Las primitivas paramétricas (SCNBox, SCNCylinder…) entregan los vértices de su plantilla,
+            // no los de su tamaño real: se llevan a su caja envolvente real.
+            var fixScale = SIMD3<Float>(1, 1, 1), fixOffset = SIMD3<Float>(0, 0, 0)
+            if type(of: g) != SCNGeometry.self, count > 0 {
+                var lo = SIMD3<Float>(repeating: .greatestFiniteMagnitude), hi = -lo
+                for i in 0..<count {
+                    let v = SIMD3(verts[i * vc], verts[i * vc + 1], verts[i * vc + 2])
+                    lo = simd_min(lo, v)
+                    hi = simd_max(hi, v)
+                }
+                let (bmin, bmax) = g.boundingBox
+                let glo = SIMD3<Float>(Float(bmin.x), Float(bmin.y), Float(bmin.z))
+                let ghi = SIMD3<Float>(Float(bmax.x), Float(bmax.y), Float(bmax.z))
+                for a in 0..<3 {
+                    let ss = hi[a] - lo[a], gs = ghi[a] - glo[a]
+                    if ss > 1e-5 && gs > 1e-5 {
+                        fixScale[a] = gs / ss
+                        fixOffset[a] = glo[a] - lo[a] * fixScale[a]
+                    }
+                }
+            }
             let ns = g.sources(for: .normal).first
             let normals = ns.flatMap { read($0) }
             let nc = ns?.componentsPerVector ?? 3
@@ -54,10 +75,11 @@ enum MeshMerge {
                 let base = UInt32(b.pos.count / 3)
                 b.pos.reserveCapacity(b.pos.count + count * 3)
                 for i in 0..<count {
-                    let p = m * SIMD4<Float>(verts[i * vc], verts[i * vc + 1], verts[i * vc + 2], 1)
+                    let lv = SIMD3(verts[i * vc], verts[i * vc + 1], verts[i * vc + 2]) * fixScale + fixOffset
+                    let p = m * SIMD4<Float>(lv.x, lv.y, lv.z, 1)
                     b.pos.append(p.x); b.pos.append(p.y); b.pos.append(p.z)
                     if let nn = normals, nn.count >= (i + 1) * nc {
-                        var q = nm * SIMD3(nn[i * nc], nn[i * nc + 1], nn[i * nc + 2])
+                        var q = nm * (SIMD3(nn[i * nc], nn[i * nc + 1], nn[i * nc + 2]) / fixScale)
                         let l = simd_length(q)
                         q = l > 1e-6 ? q / l : SIMD3(0, 1, 0)
                         b.nor.append(q.x); b.nor.append(q.y); b.nor.append(q.z)
