@@ -1418,19 +1418,17 @@ final class GameWorld: NSObject {
         let s = CGFloat(R * 1.1)
         let grow = SCNAction.scale(to: s, duration: 0.16)
         grow.timingMode = .easeOut
-        fire.runAction(.sequence([grow, .scale(to: s * 1.12, duration: 0.22),
-                                  .group([.scale(to: s * 1.4, duration: 0.45), .fadeOut(duration: 0.45)])]))
-        if game.demoMode == "explosion", demoBlasts >= 5 {
-            // Captura: congelar la escena con la última bola de fuego en su punto máximo
-            let sc = scene
-            fire.runAction(.sequence([.wait(duration: 0.2), .run { _ in
-                sc.isPaused = true
-                sc.rootNode.isPaused = true
-            }]))
-            DispatchQueue.main.async { [weak self] in self?.demoFrozen = true }
+        // Captura "explosion": la última bola de fuego (con su núcleo y humo) queda en su punto máximo
+        let hold = game.demoMode == "explosion" && demoBlasts >= 5
+        if hold {
+            fire.runAction(.sequence([grow, .scale(to: s * 1.15, duration: 0.22)]))
+        } else {
+            fire.runAction(.sequence([grow, .scale(to: s * 1.12, duration: 0.22),
+                                      .group([.scale(to: s * 1.4, duration: 0.45), .fadeOut(duration: 0.45)])]))
         }
+        if hold { fire.renderingOrder = 60 }  // se dibuja encima del humo
         fxRoot.addChildNode(fire)
-        liveProps.append((fire, now + 1.0))
+        if !hold { liveProps.append((fire, now + 1.0)) }
         // Núcleo blanco caliente
         let coreBall = SCNSphere(radius: 1)
         coreBall.segmentCount = 12
@@ -1441,9 +1439,14 @@ final class GameWorld: NSObject {
         core.castsShadow = false
         core.simdPosition = fire.simdPosition
         core.scale = SCNVector3(0.2, 0.2, 0.2)
-        core.runAction(.sequence([.scale(to: s * 0.6, duration: 0.12), .group([.scale(to: s * 0.4, duration: 0.3), .fadeOut(duration: 0.3)])]))
+        if hold {
+            core.runAction(.sequence([.scale(to: s * 0.6, duration: 0.12), .scale(to: s * 0.5, duration: 0.3)]))
+        } else {
+            core.runAction(.sequence([.scale(to: s * 0.6, duration: 0.12), .group([.scale(to: s * 0.4, duration: 0.3), .fadeOut(duration: 0.3)])]))
+        }
+        if hold { core.renderingOrder = 61 }
         fxRoot.addChildNode(core)
-        liveProps.append((core, now + 0.6))
+        if !hold { liveProps.append((core, now + 0.6)) }
         // Humo oscuro que sube y se queda un rato
         if smokeMaterial == nil {
             let m = SCNMaterial()
@@ -1464,11 +1467,17 @@ final class GameWorld: NSObject {
             let ps = CGFloat(R) * CGFloat(0.55 + 0.15 * Float(j))
             let rise = SCNAction.moveBy(x: 0, y: CGFloat(2.5 + Float(j)), z: 0, duration: 1.8)
             rise.timingMode = .easeOut
-            puff.runAction(.sequence([.wait(duration: 0.12 + 0.06 * Double(j)),
-                                      .group([.fadeOpacity(to: 0.7, duration: 0.2), .scale(to: ps, duration: 0.5), rise,
-                                              .sequence([.wait(duration: 0.8), .fadeOut(duration: 1.0)])])]))
+            if hold {
+                puff.runAction(.sequence([.wait(duration: 0.12 + 0.06 * Double(j)),
+                                          .group([.fadeOpacity(to: 0.7, duration: 0.2), .scale(to: ps, duration: 0.5),
+                                                  .moveBy(x: 0, y: CGFloat(1.0 + 0.6 * Float(j)), z: 0, duration: 0.6)])]))
+            } else {
+                puff.runAction(.sequence([.wait(duration: 0.12 + 0.06 * Double(j)),
+                                          .group([.fadeOpacity(to: 0.7, duration: 0.2), .scale(to: ps, duration: 0.5), rise,
+                                                  .sequence([.wait(duration: 0.8), .fadeOut(duration: 1.0)])])]))
+            }
             fxRoot.addChildNode(puff)
-            liveProps.append((puff, now + 2.2))
+            if !hold { liveProps.append((puff, now + 2.2)) }
         }
         let big = dustSystems[res.total > 0.004 ? res.mainKind.rawValue : 0].copy() as? SCNParticleSystem
         if let b = big {
