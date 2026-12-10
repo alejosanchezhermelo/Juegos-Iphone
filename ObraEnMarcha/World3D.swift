@@ -1421,7 +1421,7 @@ final class GameWorld: NSObject {
         // Captura "explosion": la última bola de fuego (con su núcleo y humo) queda en su punto máximo
         let hold = game.demoMode == "explosion" && demoBlasts >= 5
         if hold {
-            fire.runAction(.sequence([grow, .scale(to: s * 1.15, duration: 0.22)]))
+            fire.scale = SCNVector3(s * 1.15, s * 1.15, s * 1.15)
         } else {
             fire.runAction(.sequence([grow, .scale(to: s * 1.12, duration: 0.22),
                                       .group([.scale(to: s * 1.4, duration: 0.45), .fadeOut(duration: 0.45)])]))
@@ -1504,7 +1504,7 @@ final class GameWorld: NSObject {
         }
         shake(1.0)
         Haptics.heavy(1)
-        overlay.flash()
+        if !hold { overlay.flash() }
         if game.isFull { showFullHint() }
     }
 

@@ -85,7 +85,7 @@ jobs:
           mkdir -p capturas
           for estado in inicio nueva partida herramientas dinamita explosion retro rotopala tienda ajustes prueba terminada offline; do
             xcrun simctl launch "$UDID" com.alejo.obraenmarcha -demo "$estado"
-            sleep 15
+            if [ "$estado" = explosion ]; then sleep 30; else sleep 15; fi
             xcrun simctl io "$UDID" screenshot "capturas/$estado.png"
             xcrun simctl terminate "$UDID" com.alejo.obraenmarcha || true
             sleep 1
