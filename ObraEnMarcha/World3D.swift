@@ -1421,7 +1421,8 @@ final class GameWorld: NSObject {
         // Captura "explosion": la última bola de fuego (con su núcleo y humo) queda en su punto máximo
         let hold = game.demoMode == "explosion" && demoBlasts >= 5
         if hold {
-            fire.scale = SCNVector3(s * 1.15, s * 1.15, s * 1.15)
+            let hs = Float(s * 1.15)
+            fire.scale = SCNVector3(hs, hs, hs)
         } else {
             fire.runAction(.sequence([grow, .scale(to: s * 1.12, duration: 0.22),
                                       .group([.scale(to: s * 1.4, duration: 0.45), .fadeOut(duration: 0.45)])]))
