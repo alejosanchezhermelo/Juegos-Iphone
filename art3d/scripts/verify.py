@@ -18,11 +18,17 @@ KEYS = ('wheel', 'dump_bed', 'arm', 'bucket', 'boom', 'stick', 'cab', 'upper', '
 
 
 def usd_info(path):
-    from pxr import Usd, UsdGeom
+    from pxr import Usd, UsdGeom, UsdSkel, Gf
     st = Usd.Stage.Open(path)
     up = UsdGeom.GetStageUpAxis(st)
     mpu = UsdGeom.GetStageMetersPerUnit(st)
-    cache = UsdGeom.BBoxCache(Usd.TimeCode.Default(), ['default', 'render'])
+    t = Usd.TimeCode.Default()
+    if any(p.IsA(UsdSkel.Root) for p in st.Traverse()):
+        # skinned file: bake skinning in memory (never saved) so the bbox is the posed mesh
+        t0 = st.GetStartTimeCode() if st.HasAuthoredTimeCodeRange() else 0.0
+        UsdSkel.BakeSkinning(st.Traverse(), Gf.Interval(t0, t0))
+        t = Usd.TimeCode(t0)
+    cache = UsdGeom.BBoxCache(t, ['default', 'render'])
     rng = cache.ComputeWorldBound(st.GetPseudoRoot()).ComputeAlignedRange()
     mn, mx = rng.GetMin(), rng.GetMax()
     prims = [p for p in st.Traverse()]

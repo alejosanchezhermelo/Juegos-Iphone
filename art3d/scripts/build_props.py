@@ -269,7 +269,14 @@ def gold_nugget():
     C.export_usdz('gold_nugget')
 
 
-JOBS = {'wheelbarrow': wheelbarrow, 'fence': fence, 'water_tank': water_tank, 'bricks': bricks,
+def dirt_pile():
+    """Organic spoil heap (extra, for the pit edge). Origin = centre of its flat base."""
+    C.reset()
+    V.mound('dirt_pile', (3.6, 2.8, 1.3), (0, 0, 0), seed=7)
+    C.export_usdz('dirt_pile')
+
+
+JOBS = {'wheelbarrow': wheelbarrow, 'dirt_pile': dirt_pile, 'fence': fence, 'water_tank': water_tank, 'bricks': bricks,
         'relic_glyptodon': relic_glyptodon, 'relic_coin': relic_coin, 'gold_nugget': gold_nugget}
 
 if __name__ == '__main__':

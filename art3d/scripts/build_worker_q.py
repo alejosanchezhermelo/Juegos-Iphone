@@ -74,8 +74,8 @@ def attach_shovel(arm, ref_action):
     sh = [o for o in sobjs if o.type == 'MESH'][0]
     sh.name, sh.data.name = 'held_tool', 'held_tool_geo'
     smn, smx = C.bbox([sh])
-    k = 1.15 / (smx.z - smn.z)
-    grip = Vector(((smn.x + smx.x) / 2, (smn.y + smx.y) / 2, smn.z + 0.42 * (smx.z - smn.z)))   # Kenney shovel: handle at -Z, blade at +Z
+    k = 1.05 / (smx.z - smn.z)
+    grip = Vector(((smn.x + smx.x) / 2, (smn.y + smx.y) / 2, smn.z + 0.60 * (smx.z - smn.z)))   # Kenney shovel: handle at -Z, blade at +Z
     arm.animation_data.action = ref_action
     bpy.context.scene.frame_set(0)
     pb = arm.pose.bones['Fist.R']

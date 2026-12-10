@@ -108,13 +108,13 @@ enum TerrainTextures {
         format.opaque = true
         return UIGraphicsImageRenderer(size: CGSize(width: S, height: S), format: format).image { rc in
             let ctx = rc.cgContext
-            ctx.setFillColor(UIColor(hex: 0xC39A68).cgColor)
+            ctx.setFillColor(UIColor(hex: 0xB48658).cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: S, height: S))
             var rng = SeededRNG(seed: 99)
             for k in 0..<260 {
                 let x = CGFloat.random(in: 0..<S, using: &rng), y = CGFloat.random(in: 0..<S, using: &rng)
                 let r = CGFloat.random(in: 1.5...5, using: &rng)
-                let c = k % 3 == 0 ? UIColor(hex: 0xA57D4F) : (k % 3 == 1 ? UIColor(hex: 0xD8B484) : UIColor(hex: 0x9C8A78))
+                let c = k % 3 == 0 ? UIColor(hex: 0x946A40) : (k % 3 == 1 ? UIColor(hex: 0xC9A273) : UIColor(hex: 0x8C7A68))
                 ctx.setFillColor(c.withAlphaComponent(0.8).cgColor)
                 ctx.fillEllipse(in: CGRect(x: x, y: y, width: r * 1.4, height: r))
             }
@@ -190,9 +190,9 @@ final class HeightTerrain {
 
     static func color(_ kind: CellKind) -> SIMD3<Float> {
         switch kind {
-        case .tierra: return SIMD3(0.54, 0.32, 0.17)
-        case .tosca: return SIMD3(0.90, 0.63, 0.34)
-        case .piedra: return SIMD3(0.52, 0.54, 0.58)
+        case .tierra: return SIMD3(0.50, 0.29, 0.15)
+        case .tosca: return SIMD3(0.84, 0.55, 0.27)
+        case .piedra: return SIMD3(0.50, 0.47, 0.46)
         case .tesoro: return SIMD3(0.95, 0.78, 0.3)
         }
     }
@@ -200,7 +200,7 @@ final class HeightTerrain {
     private func layerColor(x: Float, z: Float, depth d: Float) -> SIMD3<Float> {
         // Manchas grandes (tierra más húmeda o más seca) para que el lote no sea una superficie lisa
         let patch = 0.09 * sin(x * 0.55 + 1.3) * cos(z * 0.47 - 0.4) + 0.06 * sin(x * 1.3 - z * 0.9)
-        if d < 0.04 { return SIMD3<Float>(0.67, 0.43, 0.25) * (1 + patch) }   // tierra de arriba (sin tocar)
+        if d < 0.04 { return SIMD3<Float>(0.56, 0.34, 0.19) * (1 + patch) }   // tierra de arriba (sin tocar)
         // Capas con borde neto (franjas) y una línea oscura en cada cambio de capa
         let kind = game.layer(x: x, z: z, depth: d)
         var c = Self.color(kind)
@@ -292,7 +292,7 @@ final class HeightTerrain {
                 let cavity = max(0.62, 1 - max(0, dd - around) * 0.4)       // pie de talud más oscuro
                 let ridge = 1 + min(0.12, max(0, around - dd) * 0.25)       // cantos más claros
                 let steep = 1 - n.y
-                let l = cavity * ridge * (1 - 0.32 * steep)
+                let l = cavity * ridge * (1 - 0.25 * steep)
                 col += [c.x * l, c.y * l, c.z * l, 1]
             }
         }

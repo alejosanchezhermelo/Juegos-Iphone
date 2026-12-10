@@ -40,10 +40,8 @@ C.box('lot_s', (lx, (ly - PD) / 2, DEPTH), (0, -PD / 2 - (ly - PD) / 4, -DEPTH /
 C.box('lot_e', ((lx - PW) / 2, PD, DEPTH), (PW / 2 + (lx - PW) / 4, 0, -DEPTH / 2), dirt)
 C.box('lot_w', ((lx - PW) / 2, PD, DEPTH), (-PW / 2 - (lx - PW) / 4, 0, -DEPTH / 2), dirt)
 C.box('pit_floor', (PW, PD, 0.2), (0, 0, -DEPTH - 0.1), dirt_dark)
-pile = C.uvsphere('dirt_pile', 1.0, (-6.0, -4.6, 0), dirt, seg=12, rings=6, scale=(2.0, 1.5, 1.1))
-for v in pile.data.vertices:
-    v.co.z = max(v.co.z, 0.0)
 
+place('dirt_pile', (-6.0, -4.6, 0), rotz=20)
 place('truck', (7.5, 1.5, 0), rotz=90)                    # facing +Y, bed next to the pit
 place('machine_excavator', (-7.0, 1.0, 0), rotz=-15)      # arm reaching towards the pit
 place('worker_dig', (1.0, -0.5, -DEPTH), rotz=200)        # digging inside the pit

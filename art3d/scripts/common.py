@@ -448,6 +448,14 @@ def export_usdz(name, animated=False, already_yup=False, frame_range=None, fname
     UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.y)
     UsdGeom.SetStageMetersPerUnit(st, 1.0)
     st.SetDefaultPrim(st.GetPrimAtPath('/' + name))
+    for p in st.Traverse():            # drop declared-but-empty xform ops (e.g. on SkelRoot)
+        if p.IsA(UsdGeom.Xformable):
+            xf = UsdGeom.Xformable(p)
+            ops = xf.GetOrderedXformOps()
+            if ops and all(op.GetAttr().Get() is None and not op.GetAttr().GetTimeSamples() for op in ops):
+                xf.ClearXformOpOrder()
+                for op in ops:
+                    p.RemoveProperty(op.GetAttr().GetName())
     st.GetRootLayer().Save()
     out = os.path.join(OUT, fname + '.usdz')
     if os.path.exists(out):
