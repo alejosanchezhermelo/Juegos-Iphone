@@ -121,6 +121,8 @@ final class GameWorld: NSObject {
     private var chargeRingMaterial: SCNMaterial?
     private var smokeMaterial: SCNMaterial?
     private var demoFrozen = false
+    private var demoBlasts = 0
+    private var demoLastBlast: CFTimeInterval = 0
     private var detonator: SCNNode?
     private var detonatorPlunger: SCNNode?
     private var detonating = false
@@ -1378,6 +1380,8 @@ final class GameWorld: NSObject {
         guard let terrain = terrain else { return }
         let p = node.simdPosition + SIMD3(0, 0.35, 0)
         node.removeFromParentNode()
+        demoBlasts += 1
+        demoLastBlast = CACurrentMediaTime()
         let res = terrain.dig(at: p, radius: R, amount: depth, power: power)
         if res.total > 0.004 {
             game.addVolume(res.total, value: res.value)
@@ -2099,20 +2103,6 @@ final class GameWorld: NSObject {
             if k > 1.5, demoStep == 0 {
                 demoStep = 1
                 demoPlaceCharges()
-            } else if k > 7, demoStep == 1 {
-                demoStep = 2
-                // DEBUG temporal: estado de los cartuchos
-                var lines: [String] = ["n=\(chargeNodes.count) det=\(detonating) tool=\(toolID)"]
-                for c in chargeNodes.prefix(3) {
-                    let q = c.presentation.simdWorldPosition
-                    let (mn, mx) = c.boundingBox
-                    lines.append(String(format: "par=%ld y=%.2f d=%.2f h=%ld o=%.2f ch=%ld bb=%.1f..%.1f",
-                                        c.parent == nil ? 0 : 1, q.y, -game.depthAt(x: q.x, z: q.z),
-                                        c.isHidden ? 1 : 0, c.opacity, c.childNodes.count, mn.y, mx.y))
-                }
-                for (i, l) in lines.enumerated() {
-                    overlay.debugText(l, y: 260 + CGFloat(i) * 22)
-                }
             }
         case "explosion":
             // Pone los cartuchos, detona y congela la escena en pleno estallido para la captura
@@ -2122,26 +2112,12 @@ final class GameWorld: NSObject {
                 demoNext = t + 0.8
             } else if demoStep == 1, t >= demoNext {
                 demoStep = 2
+                demoBlasts = 0
                 detonate()
-                demoNext = t + 0.2 + 0.17 * 4 + 0.18
-            } else if demoStep == 2, t >= demoNext {
+            } else if demoStep == 2, demoBlasts >= 5, CACurrentMediaTime() - demoLastBlast >= 0.2 {
                 demoStep = 3
                 scene.isPaused = true
                 demoFrozen = true
-            }
-        case "prueba":
-            if k > 8, demoStep == 0 {
-                demoStep = 1
-                // DEBUG temporal: estado de la cámara
-                let cp = cameraNode.simdPosition, cw = cameraNode.simdWorldFront
-                let lines = [
-                    String(format: "pos=%.1f,%.1f,%.1f front=%.2f,%.2f,%.2f", cp.x, cp.y, cp.z, cw.x, cw.y, cw.z),
-                    String(format: "tgt=%.1f,%.1f,%.1f dist=%.2f goal=%.2f elev=%.2f yaw=%.2f", curTarget.x, curTarget.y, curTarget.z,
-                           curDist, goalDist, curElev, curYaw),
-                    String(format: "hud=%.0f..%.0f prog=%.3f pov=%ld par=%ld found=%ld", hudTop, hudBottom, game.progress,
-                           view.pointOfView === cameraNode ? 1 : 0, cameraNode.parent == nil ? 0 : 1, game.foundTreasures.count),
-                ]
-                for (i, l) in lines.enumerated() { overlay.debugText(l, y: 300 + CGFloat(i) * 22) }
             }
         default:
             break

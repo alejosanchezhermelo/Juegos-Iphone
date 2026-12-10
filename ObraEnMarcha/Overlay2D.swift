@@ -41,17 +41,6 @@ final class OverlayScene: SKScene {
 
     // MARK: Texto flotante
 
-    func debugText(_ text: String, y: CGFloat) {
-        let l = SKLabelNode(text: text)
-        l.fontName = "Menlo-Bold"
-        l.fontSize = 12
-        l.fontColor = .magenta
-        l.horizontalAlignmentMode = .left
-        l.position = sk(CGPoint(x: 8, y: y))
-        l.zPosition = 999
-        addChild(l)
-    }
-
     func floatText(_ text: String, at screen: CGPoint, color: UIColor, size fontSize: CGFloat = 20, rise: CGFloat = 46) {
         guard liveTexts < 14 else { return }
         liveTexts += 1
