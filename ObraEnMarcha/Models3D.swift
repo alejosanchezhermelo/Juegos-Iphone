@@ -136,6 +136,7 @@ enum ModelLibrary {
     static var yawFix: [String: Float] = [
         "worker": -.pi / 2, "worker_dig": -.pi / 2, "worker_idle": -.pi / 2, "worker_work": -.pi / 2,
         "machine_skidsteer": -.pi / 2, "machine_excavator": -.pi / 2, "machine_backhoe": .pi / 2,
+        "machine_bucketwheel": -.pi / 2,
         "house_1": -.pi / 2, "house_2": -.pi / 2, "house_3": -.pi / 2,
     ]
 
