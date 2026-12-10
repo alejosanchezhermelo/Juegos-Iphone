@@ -2106,7 +2106,7 @@ final class GameWorld: NSObject {
                 for c in chargeNodes.prefix(3) {
                     let q = c.presentation.simdWorldPosition
                     let (mn, mx) = c.boundingBox
-                    lines.append(String(format: "par=%d y=%.2f d=%.2f h=%d o=%.2f ch=%d bb=%.1f..%.1f",
+                    lines.append(String(format: "par=%ld y=%.2f d=%.2f h=%ld o=%.2f ch=%ld bb=%.1f..%.1f",
                                         c.parent == nil ? 0 : 1, q.y, -game.depthAt(x: q.x, z: q.z),
                                         c.isHidden ? 1 : 0, c.opacity, c.childNodes.count, mn.y, mx.y))
                 }
@@ -2128,6 +2128,20 @@ final class GameWorld: NSObject {
                 demoStep = 3
                 scene.isPaused = true
                 demoFrozen = true
+            }
+        case "prueba":
+            if k > 8, demoStep == 0 {
+                demoStep = 1
+                // DEBUG temporal: estado de la cámara
+                let cp = cameraNode.simdPosition, cw = cameraNode.simdWorldFront
+                let lines = [
+                    String(format: "pos=%.1f,%.1f,%.1f front=%.2f,%.2f,%.2f", cp.x, cp.y, cp.z, cw.x, cw.y, cw.z),
+                    String(format: "tgt=%.1f,%.1f,%.1f dist=%.2f goal=%.2f elev=%.2f yaw=%.2f", curTarget.x, curTarget.y, curTarget.z,
+                           curDist, goalDist, curElev, curYaw),
+                    String(format: "hud=%.0f..%.0f prog=%.3f pov=%ld par=%ld found=%ld", hudTop, hudBottom, game.progress,
+                           view.pointOfView === cameraNode ? 1 : 0, cameraNode.parent == nil ? 0 : 1, game.foundTreasures.count),
+                ]
+                for (i, l) in lines.enumerated() { overlay.debugText(l, y: 300 + CGFloat(i) * 22) }
             }
         default:
             break
