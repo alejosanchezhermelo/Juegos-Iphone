@@ -1,4 +1,4 @@
-import SpriteKit
+import SceneKit
 import SwiftUI
 
 @main
@@ -19,18 +19,24 @@ struct ObraEnMarchaApp: App {
     }
 }
 
-/// Mantiene viva una sola escena de SpriteKit.
+/// Mantiene vivo un solo mundo 3D (escena de SceneKit + su vista).
 final class SceneHolder: ObservableObject {
-    private(set) var dig: DigScene?
+    private(set) var world: GameWorld?
 
-    func scene(for game: GameState) -> DigScene {
-        if let s = dig { return s }
-        let s = DigScene(size: CGSize(width: 393, height: 852))
-        s.scaleMode = .resizeFill
-        s.game = game
-        dig = s
-        return s
+    func world(for game: GameState) -> GameWorld {
+        if let w = world { return w }
+        let w = GameWorld(game: game)
+        world = w
+        return w
     }
+}
+
+/// La vista de SceneKit metida en SwiftUI (ocupa toda la pantalla, detrás del HUD).
+struct GameSceneView: UIViewRepresentable {
+    let world: GameWorld
+
+    func makeUIView(context: Context) -> GameSCNView { world.view }
+    func updateUIView(_ uiView: GameSCNView, context: Context) {}
 }
 
 // MARK: - Medidas de los paneles (para acomodar la escena entre ellos)
@@ -82,7 +88,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            SpriteView(scene: holder.scene(for: game), options: [.ignoresSiblingOrder])
+            GameSceneView(world: holder.world(for: game))
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -90,14 +96,14 @@ struct ContentView: View {
                 Spacer(minLength: 0)
                 BottomHUD(onSell: {
                     Haptics.tap()
-                    holder.dig?.sellLoad()
+                    holder.world?.sellLoad()
                 }, onShop: {
                     Haptics.tap()
                     withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { showShop = true }
                 })
             }
-            .padding(.top, 2)
-            .padding(.bottom, 4)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
 
             if showShop {
                 ShopView(onClose: {
@@ -150,7 +156,7 @@ struct ContentView: View {
         guard topFrame != .zero, bottomFrame != .zero else { return }
         let coin = coinFrame == .zero ? CGPoint(x: 50, y: topFrame.minY + 30)
                                       : CGPoint(x: coinFrame.midX, y: coinFrame.midY)
-        holder.dig?.setHUD(topEdge: topFrame.maxY, bottomEdge: bottomFrame.minY, coin: coin)
+        holder.world?.setHUD(topEdge: topFrame.maxY, bottomEdge: bottomFrame.minY, coin: coin)
     }
 }
 
@@ -353,26 +359,90 @@ struct Pulse: ViewModifier {
     }
 }
 
-// MARK: - Panel superior
+// MARK: - HUD superior (liviano: la escena se ve casi entera)
 
 struct TopHUD: View {
     @EnvironmentObject var game: GameState
 
     var body: some View {
-        VStack(spacing: 9) {
-            HStack(alignment: .center, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 MoneyCounter()
-                Spacer(minLength: 4)
-                ToolBadge()
+                ToolChip()
             }
-            ObraProgress()
+            Spacer(minLength: 4)
+            ObraRing()
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 9)
-        .padding(.bottom, 11)
-        .background(PanelBackground())
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 14)
         .reportFrame(TopHUDFrameKey.self)
+    }
+}
+
+/// Fondo de las piezas del HUD que flotan sobre la escena.
+struct GlassCapsule: View {
+    var body: some View {
+        Capsule()
+            .fill(Color.black.opacity(0.4))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.16), lineWidth: 1.5))
+            .shadow(color: Color.black.opacity(0.25), radius: 4, x: 0, y: 2)
+    }
+}
+
+struct ToolChip: View {
+    @EnvironmentObject var game: GameState
+
+    var body: some View {
+        HStack(spacing: 5) {
+            GameImage(name: game.tool.image, size: 26, fallback: "hammer.fill")
+            GameText(text: game.tool.name.uppercased(), size: 13, color: .white)
+                .lineLimit(1)
+            if game.workers > 0 {
+                Rectangle().fill(Color.white.opacity(0.25)).frame(width: 1.5, height: 16)
+                GameImage(name: "icon_worker", size: 20, fallback: "person.fill")
+                GameText(text: "x\(game.workers)", size: 13, color: .gYellow)
+            }
+        }
+        .padding(.leading, 5)
+        .padding(.trailing, 11)
+        .padding(.vertical, 3)
+        .background(GlassCapsule())
+    }
+}
+
+struct ObraRing: View {
+    @EnvironmentObject var game: GameState
+
+    var body: some View {
+        let shown = min(game.progress / GameState.goal, 1)
+        VStack(spacing: 4) {
+            ZStack {
+                Circle().fill(Color.black.opacity(0.42))
+                Circle().strokeBorder(Color.white.opacity(0.16), lineWidth: 1.5)
+                Circle()
+                    .stroke(Color.white.opacity(0.18), lineWidth: 7)
+                    .padding(7)
+                Circle()
+                    .trim(from: 0, to: CGFloat(max(0.001, shown)))
+                    .stroke(LinearGradient(colors: [Color(hex: 0xFFE36A), Color.gOrange],
+                                           startPoint: .top, endPoint: .bottom),
+                            style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(7)
+                VStack(spacing: -3) {
+                    GameText(text: "\(Int(shown * 100))%", size: 19, color: .white)
+                    Text("OBRA \(game.obraIndex + 1)")
+                        .font(.game(10))
+                        .foregroundColor(.gYellow)
+                }
+            }
+            .frame(width: 70, height: 70)
+            .shadow(color: Color.black.opacity(0.25), radius: 4, x: 0, y: 2)
+            .animation(.easeOut(duration: 0.3), value: shown)
+            GameText(text: game.obra.name, size: 12, color: .white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: 120)
+        }
     }
 }
 
@@ -400,11 +470,7 @@ struct MoneyCounter: View {
                 .padding(.trailing, 14)
                 .frame(minWidth: 96, alignment: .leading)
                 .frame(height: 36)
-                .background(
-                    Capsule()
-                        .fill(Color.black.opacity(0.38))
-                        .overlay(Capsule().strokeBorder(Color.gBrownDark, lineWidth: 2))
-                )
+                .background(GlassCapsule())
                 .padding(.leading, -22)
         }
         .scaleEffect(bump ? 1.14 : 1, anchor: .leading)
@@ -418,59 +484,6 @@ struct MoneyCounter: View {
     }
 }
 
-struct ToolBadge: View {
-    @EnvironmentObject var game: GameState
-
-    var body: some View {
-        HStack(spacing: 7) {
-            VStack(alignment: .trailing, spacing: 1) {
-                GameText(text: game.tool.name.uppercased(), size: 15, color: .gCream)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                if game.workers > 0 {
-                    HStack(spacing: 3) {
-                        GameImage(name: "icon_worker", size: 18, fallback: "person.fill")
-                        GameText(text: "x\(game.workers)", size: 14, color: .gYellow)
-                    }
-                }
-            }
-            ZStack {
-                Circle()
-                    .fill(RadialGradient(colors: [Color(hex: 0xFFE27A), Color.gYellowDark],
-                                         center: .topLeading, startRadius: 2, endRadius: 50))
-                Circle().strokeBorder(Color.gBrownDark, lineWidth: 3)
-                GameImage(name: game.tool.image, size: 40, fallback: "hammer.fill")
-            }
-            .frame(width: 50, height: 50)
-        }
-    }
-}
-
-struct ObraProgress: View {
-    @EnvironmentObject var game: GameState
-
-    var body: some View {
-        let shown = min(game.progress / GameState.goal, 1)
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Text("OBRA \(game.obraIndex + 1)")
-                    .font(.game(13))
-                    .foregroundColor(.gInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.gYellow))
-                    .overlay(Capsule().strokeBorder(Color.gBrownDark, lineWidth: 1.5))
-                GameText(text: game.obra.name, size: 16, color: .gCream)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 4)
-                GameText(text: "\(Int(shown * 100))%", size: 17, color: .gYellow)
-            }
-            GameBar(value: shown, fill: Color(hex: 0xFFB13B), fillDark: Color.gOrange, height: 18)
-        }
-    }
-}
-
 // MARK: - Panel inferior
 
 struct BottomHUD: View {
@@ -479,17 +492,19 @@ struct BottomHUD: View {
     var onShop: () -> Void
 
     var body: some View {
-        VStack(spacing: 10) {
+        let away = game.truckAway
+        VStack(spacing: 8) {
             LoadBar()
             HStack(spacing: 10) {
+                // Nunca se deshabilita: si no se puede vender, la escena avisa por qué (camión en viaje, vacía)
                 Button(action: onSell) {
                     BigButtonLabel(icon: "icon_truck",
-                                   title: game.truckAway ? "EN VIAJE…" : "VENDER",
+                                   title: away ? "EN VIAJE…" : "VENDER",
                                    subtitle: sellSubtitle,
                                    fallback: "truck.box.fill")
                 }
-                .buttonStyle(ChunkyButtonStyle(face: .gOrange, edge: .gOrangeDark))
-                .disabled(game.load == 0 || game.truckAway)
+                .buttonStyle(ChunkyButtonStyle(face: away || game.load == 0 ? Color(hex: 0xA39A90) : .gOrange,
+                                               edge: away || game.load == 0 ? Color(hex: 0x6B6157) : .gOrangeDark))
 
                 Button(action: onShop) {
                     BigButtonLabel(icon: "icon_shop", title: "TIENDA", subtitle: nil, fallback: "cart.fill")
@@ -497,18 +512,14 @@ struct BottomHUD: View {
                 .buttonStyle(ChunkyButtonStyle(face: .gBlue, edge: .gBlueDark))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .background(PanelBackground())
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 14)
         .reportFrame(BottomHUDFrameKey.self)
         .overlay(BoostRow().alignmentGuide(.top) { d in d.height + 8 }, alignment: .top)
     }
 
     private var sellSubtitle: String? {
         if game.truckAway { return "vuelve enseguida" }
-        guard game.load > 0 else { return nil }
+        guard game.load > 0 else { return "carretilla vacía" }
         return "+" + Fmt.money(max(1, (game.loadValue * game.sellMultiplier).rounded()))
     }
 }
@@ -520,14 +531,14 @@ struct BigButtonLabel: View {
     var fallback: String
 
     var body: some View {
-        HStack(spacing: 8) {
-            GameImage(name: icon, size: 42, fallback: fallback)
-            VStack(alignment: .leading, spacing: -1) {
-                GameText(text: title, size: 22, color: .white, shadow: Color.black.opacity(0.35))
+        HStack(spacing: 7) {
+            GameImage(name: icon, size: 36, fallback: fallback)
+            VStack(alignment: .leading, spacing: -2) {
+                GameText(text: title, size: 20, color: .white, shadow: Color.black.opacity(0.35))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 if let s = subtitle {
-                    GameText(text: s, size: 14, color: Color.white.opacity(0.92), shadow: Color.black.opacity(0.3))
+                    GameText(text: s, size: 13, color: Color.white.opacity(0.92), shadow: Color.black.opacity(0.3))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
@@ -535,7 +546,7 @@ struct BigButtonLabel: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
-        .frame(height: 58)
+        .frame(height: 50)
     }
 }
 
@@ -546,18 +557,19 @@ struct LoadBar: View {
         let full = game.isFull
         let fill = Double(min(game.load, game.capacity)) / Double(max(game.capacity, 1))
         HStack(spacing: 0) {
-            GameImage(name: "icon_carretilla", size: 44, fallback: "cart.fill")
+            GameImage(name: "icon_carretilla", size: 38, fallback: "cart.fill")
                 .zIndex(1)
             ZStack {
                 GameBar(value: fill,
                         fill: full ? Color(hex: 0xFF6A5A) : Color(hex: 0xFFD54A),
                         fillDark: full ? Color.gRedDark : Color.gYellowDark,
-                        height: 26)
+                        height: 22)
                 GameText(text: full ? "¡LLENA!  \(game.load) / \(game.capacity)" : "\(game.load) / \(game.capacity)",
-                         size: 16, color: .white)
+                         size: 14, color: .white)
             }
-            .padding(.leading, -14)
+            .padding(.leading, -12)
         }
+        .padding(.horizontal, 30)
         .modifier(Pulse(active: full))
     }
 }
@@ -916,7 +928,7 @@ struct ToolCard: View {
                         .background(Capsule().fill(isCurrent ? Color.gGreen : Color.gOrange))
                 }
                 HStack(spacing: 5) {
-                    StatChip(symbol: "scope", value: Int(tool.radius), old: compare.map { Int($0.radius) })
+                    StatChip(symbol: "scope", value: Int(tool.radius * 10), old: compare.map { Int($0.radius * 10) })
                     StatChip(symbol: "bolt.fill", value: tool.power, old: compare.map { $0.power })
                     StatChip(symbol: "shippingbox.fill", value: tool.capacity, old: compare.map { $0.capacity })
                 }

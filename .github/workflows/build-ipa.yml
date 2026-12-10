@@ -79,7 +79,7 @@ jobs:
           mkdir -p capturas
           for estado in inicio partida tienda terminada offline; do
             xcrun simctl launch "$UDID" com.alejo.obraenmarcha -demo "$estado"
-            sleep 6
+            sleep 9
             xcrun simctl io "$UDID" screenshot "capturas/$estado.png"
             xcrun simctl terminate "$UDID" com.alejo.obraenmarcha || true
             sleep 1

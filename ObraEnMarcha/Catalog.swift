@@ -6,18 +6,23 @@ import UIKit
 struct Tool {
     let name: String
     let image: String     // nombre de la imagen en Assets.xcassets
-    let radius: CGFloat   // alcance de cada palada (puntos)
-    let capacity: Int     // carga base de la carretilla
+    let model: String     // modelo 3D (Models/<model>.usdz)
+    let radius: Float     // alcance de cada palada (en bloques)
+    let capacity: Int     // carga base de la carretilla (bloques)
     let power: Int        // golpes por palada (rompe tosca y piedra más rápido)
     let price: Double
+
+    /// Las máquinas cavan desde el borde del pozo; las herramientas de mano, en el punto tocado.
+    var isMachine: Bool { model.hasPrefix("machine_") }
 }
 
 // MARK: - Obras (niveles)
 
 struct Obra {
     let name: String
-    let cols: Int
-    let rows: Int
+    let width: Int    // bloques en X
+    let length: Int   // bloques en Z
+    let layers: Int   // bloques de profundidad
     let toscaChance: Double
     let piedraChance: Double
     let tesoroChance: Double
@@ -39,16 +44,19 @@ enum CellKind: Int {
         }
     }
 
+    /// Valor base de un bloque (el lote 3D tiene muchos más bloques que la grilla 2D,
+    /// así que cada uno vale menos y la carretilla lleva más). Más profundo paga más: ver `value(depth:)`.
     var value: Double {
         switch self {
-        // Las celdas ahora son más chicas (más detalle): cada una vale la mitad
-        // y la carretilla lleva el doble, así la economía queda igual por superficie.
-        case .tierra: return 0.5
-        case .tosca: return 1.5
-        case .piedra: return 4
-        case .tesoro: return 40
+        case .tierra: return 0.12
+        case .tosca: return 0.35
+        case .piedra: return 0.9
+        case .tesoro: return 12
         }
     }
+
+    /// Valor según la profundidad (0 = arriba, 1 = fondo del lote).
+    func value(depth: Double) -> Double { value * (1 + 1.2 * depth) }
 
     var rgb: (CGFloat, CGFloat, CGFloat) {
         switch self {
@@ -62,12 +70,18 @@ enum CellKind: Int {
 
 enum Catalog {
     static let tools: [Tool] = [
-        Tool(name: "Pala", image: "tool_pala", radius: 16, capacity: 24, power: 1, price: 0),
-        Tool(name: "Pala ancha", image: "tool_pala_ancha", radius: 23, capacity: 50, power: 1, price: 400),
-        Tool(name: "Pico y pala", image: "tool_pico", radius: 26, capacity: 90, power: 2, price: 3_000),
-        Tool(name: "Minicargadora", image: "tool_minicargadora", radius: 34, capacity: 200, power: 3, price: 25_000),
-        Tool(name: "Retroexcavadora", image: "tool_retro", radius: 44, capacity: 480, power: 5, price: 200_000),
-        Tool(name: "Excavadora gigante", image: "tool_excavadora", radius: 58, capacity: 1_200, power: 9, price: 1_600_000),
+        Tool(name: "Pala", image: "tool_pala", model: "tool_shovel",
+             radius: 1.3, capacity: 100, power: 1, price: 0),
+        Tool(name: "Pala ancha", image: "tool_pala_ancha", model: "tool_shovel",
+             radius: 1.65, capacity: 220, power: 1, price: 400),
+        Tool(name: "Pico y pala", image: "tool_pico", model: "tool_pickaxe",
+             radius: 1.95, capacity: 400, power: 2, price: 3_000),
+        Tool(name: "Minicargadora", image: "tool_minicargadora", model: "machine_skidsteer",
+             radius: 2.4, capacity: 900, power: 3, price: 25_000),
+        Tool(name: "Retroexcavadora", image: "tool_retro", model: "machine_backhoe",
+             radius: 3.0, capacity: 2_200, power: 5, price: 200_000),
+        Tool(name: "Excavadora gigante", image: "tool_excavadora", model: "machine_excavator",
+             radius: 3.8, capacity: 5_500, power: 9, price: 1_600_000),
     ]
 
     private static let obraNames = [
@@ -83,13 +97,14 @@ enum Catalog {
         let k = i % obraNames.count
         let cycle = i / obraNames.count
         let level = Double(i)
-        let cols = min(26 + k * 2 + cycle * 2, 36)
-        let rows = Int((Double(cols) * 1.05).rounded())
+        let width = min(18 + k * 2 + cycle * 2, 28)
+        let layers = min(12 + k + cycle, 20)
         let name = cycle == 0 ? obraNames[k] : "\(obraNames[k]) \(cycle + 1)"
         return Obra(
             name: name,
-            cols: cols,
-            rows: rows,
+            width: width,
+            length: width,
+            layers: layers,
             toscaChance: min(0.10 + 0.07 * level, 0.40),
             piedraChance: min(0.02 + 0.045 * level, 0.30),
             tesoroChance: 0.006,

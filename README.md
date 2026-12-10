@@ -1,6 +1,6 @@
 # Obra en Marcha 🏗️
 
-Juego para iPhone (Swift + SpriteKit). Arrancás con una pala en un lote de Funes y vas comprando
+Juego para iPhone (Swift + SceneKit 3D). Arrancás con una pala en un lote de Funes y vas comprando
 herramientas y máquinas, contratando cuadrilla y terminando obras cada vez más grandes.
 
 ## Cómo se juega
