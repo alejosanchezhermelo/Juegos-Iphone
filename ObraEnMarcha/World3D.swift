@@ -205,15 +205,15 @@ final class GameWorld: NSObject {
         // Postproceso: HDR con bloom suave, oclusión ambiental, más color y viñeta leve
         cam.wantsHDR = true
         cam.wantsExposureAdaptation = false
-        cam.exposureOffset = 0.15
+        cam.exposureOffset = 0
         cam.bloomIntensity = 0.3
-        cam.bloomThreshold = 0.88
+        cam.bloomThreshold = 0.95
         cam.bloomBlurRadius = 10
         cam.screenSpaceAmbientOcclusionIntensity = 0.85
         cam.screenSpaceAmbientOcclusionRadius = 1.2
         cam.screenSpaceAmbientOcclusionBias = 0.05
-        cam.saturation = 1.18
-        cam.contrast = 0.1
+        cam.saturation = 1.25
+        cam.contrast = 0.18
         cam.vignettingIntensity = 0.25
         cam.vignettingPower = 0.8
         cameraNode.camera = cam
@@ -241,7 +241,7 @@ final class GameWorld: NSObject {
         let amb = SCNNode()
         amb.light = SCNLight()
         amb.light?.type = .ambient
-        amb.light?.intensity = 420
+        amb.light?.intensity = 340
         amb.light?.color = UIColor(red: 0.78, green: 0.84, blue: 1.0, alpha: 1)
         scene.rootNode.addChildNode(amb)
 
@@ -448,11 +448,13 @@ final class GameWorld: NSObject {
         }
         truckPark = SIMD3(Wf * 0.5 + 1, 0.05, roadZ - 1.3)
 
+        // Los USDZ van aparte (sin juntar): así se ven siempre con sus materiales originales
+        let props = SCNNode()
         func put(_ name: String, _ fit: ModelLibrary.Fit, _ px: Float, _ pz: Float, yaw: Float = 0) {
             let n = ModelLibrary.instance(name, fit: fit)
             n.simdPosition = SIMD3(px, 0, pz)
             n.eulerAngles.y = yaw
-            env.addChildNode(n)
+            (ModelLibrary.fromBundle[name] == true ? props : env).addChildNode(n)
         }
         let m = ModelLibrary.meters
 
@@ -475,7 +477,7 @@ final class GameWorld: NSObject {
         var k = 0
         var hx: Float = -26
         while hx < Wf + 28 {
-            put(houseNames[k % 3], .scale(m), hx, yardZ0 - 9, yaw: 0)
+            put(houseNames[k % 3], .scale(m), hx, yardZ0 - 7.5, yaw: 0)
             hx += 14
             k += 1
         }
@@ -488,9 +490,9 @@ final class GameWorld: NSObject {
         }
         // Árboles: pocos y bien puestos
         let trees: [(String, Float, Float)] = [
-            ("tree_1", yardX0 - 3.5, yardZ0 - 2), ("tree_2", Wf * 0.5 - 7, yardZ0 - 4), ("tree_1", yardX1 + 3.5, yardZ0 - 3),
-            ("tree_3", Wf * 0.5 + 7.5, yardZ0 - 4.5), ("tree_1", yardX0 - 4, Df * 0.55), ("tree_2", yardX1 + 4, Df * 0.6),
-            ("tree_1", yardX0 - 2.5, Df + 1.5), ("tree_3", yardX1 + 2.8, Df + 1.2),
+            ("tree_1", yardX0 - 3.5, yardZ0 - 2), ("tree_1", yardX1 + 3.5, yardZ0 - 3),
+            ("tree_3", Wf * 0.5 + 7.5, yardZ0 - 2.5), ("tree_1", yardX0 - 4, Df * 0.5), ("tree_3", yardX1 + 4, Df * 0.6),
+            ("tree_1", yardX1 + 3.5, Df + 1.0),
         ]
         for (i, t) in trees.enumerated() {
             put(t.0, .scale(m * (0.9 + 0.08 * Float(i % 3))), t.1, t.2, yaw: Float(i) * 1.7)
@@ -507,13 +509,35 @@ final class GameWorld: NSObject {
         put("cone", .scale(m * 1.3), -1.2, -1.2)
         put("cone", .scale(m * 1.3), Wf + 1.2, -1.2)
         put("wheelbarrow", .scale(m), -3.6, Df - 1.2, yaw: 0.6)
-        let pile = SCNNode(geometry: Self.heapGeometry())
-        pile.simdPosition = SIMD3(yardX0 + 2.6, -0.05, Df * 0.55)
-        pile.scale = SCNVector3(2.4, 1.6, 2.0)
-        env.addChildNode(pile)
+
+        // Matas de pasto en 3D (unas hojitas finas), sólo en el pasto
+        var trng = SeededRNG(seed: 77)
+        let blade1 = Mat.color(0x5FB83C), blade2 = Mat.color(0x86D152)
+        var placed = 0, tries = 0
+        while placed < 170 && tries < 2000 {
+            tries += 1
+            let px = Float.random(in: (yardX0 - 14)...(yardX1 + 14), using: &trng)
+            let pz = Float.random(in: (yardZ0 - 12)...(Df + 0.6), using: &trng)
+            if px > -apron - 0.6 && px < Wf + apron + 0.6 && pz > -apron - 0.6 { continue }
+            placed += 1
+            let tuft = SCNNode()
+            tuft.simdPosition = SIMD3(px, 0, pz)
+            let blades = Int.random(in: 4...6, using: &trng)
+            for b in 0..<blades {
+                let h = CGFloat.random(in: 0.3...0.55, using: &trng)
+                let c = Prim.cone(0.05, 0, h, b % 2 == 0 ? blade1 : blade2, at: SCNVector3(0, Float(h) / 2, 0), segments: 3)
+                let pivot = SCNNode()
+                pivot.addChildNode(c)
+                pivot.simdEulerAngles = SIMD3(Float.random(in: -0.5...0.5, using: &trng), Float(b) * 1.3,
+                                              Float.random(in: -0.5...0.5, using: &trng))
+                tuft.addChildNode(pivot)
+            }
+            env.addChildNode(tuft)
+        }
 
         holder.addChildNode(ground)
         holder.addChildNode(MeshMerge.merge(env))
+        holder.addChildNode(props)
         addClouds(to: holder)
         world.addChildNode(holder)
         world.addChildNode(groundPhysics)
@@ -892,7 +916,7 @@ final class GameWorld: NSObject {
             root.eulerAngles.y = yaw
             let body = SCNNode()
             root.addChildNode(body)
-            let model = ModelLibrary.instance("worker_dig", fit: .height(2.2))
+            let model = ModelLibrary.freshInstance("worker_dig", fit: .height(2.8))
             var animated = false
             model.enumerateHierarchy { node, _ in
                 for key in node.animationKeys {
@@ -1045,12 +1069,12 @@ final class GameWorld: NSObject {
     private func makeDust(color: UIColor, image: UIImage) -> SCNParticleSystem {
         let p = SCNParticleSystem()
         p.loops = false
-        p.birthRate = 320
-        p.emissionDuration = 0.06
-        p.particleLifeSpan = 0.75
-        p.particleLifeSpanVariation = 0.3
+        p.birthRate = 220
+        p.emissionDuration = 0.05
+        p.particleLifeSpan = 0.6
+        p.particleLifeSpanVariation = 0.25
         p.particleImage = image
-        p.particleSize = 0.38
+        p.particleSize = 0.3
         p.particleSizeVariation = 0.2
         p.particleColor = color.withAlphaComponent(0.75)
         p.particleColorVariation = SCNVector4(0, 0, 0.12, 0)
@@ -1071,7 +1095,7 @@ final class GameWorld: NSObject {
     private func makeSparks(image: UIImage) -> SCNParticleSystem {
         let p = SCNParticleSystem()
         p.loops = false
-        p.birthRate = 300
+        p.birthRate = 160
         p.emissionDuration = 0.04
         p.particleLifeSpan = 0.35
         p.particleLifeSpanVariation = 0.15
@@ -1093,16 +1117,16 @@ final class GameWorld: NSObject {
     private func makeGold(image: UIImage) -> SCNParticleSystem {
         let p = SCNParticleSystem()
         p.loops = false
-        p.birthRate = 300
-        p.emissionDuration = 0.1
-        p.particleLifeSpan = 0.9
-        p.particleLifeSpanVariation = 0.3
+        p.birthRate = 160
+        p.emissionDuration = 0.08
+        p.particleLifeSpan = 0.55
+        p.particleLifeSpanVariation = 0.2
         p.particleImage = image
-        p.particleSize = 0.7
-        p.particleSizeVariation = 0.3
-        p.particleColor = UIColor(hex: 0xFFE27A)
-        p.particleVelocity = 6
-        p.particleVelocityVariation = 3
+        p.particleSize = 0.32
+        p.particleSizeVariation = 0.12
+        p.particleColor = UIColor(hex: 0xF5C542)
+        p.particleVelocity = 4.5
+        p.particleVelocityVariation = 2
         p.spreadingAngle = 180
         p.acceleration = SCNVector3(0, -4, 0)
         p.particleAngularVelocity = 200
@@ -1313,8 +1337,8 @@ final class GameWorld: NSObject {
         if !everTouched && game.progress < 0.02 && t - startTime > 1.5 && game.offlineEarnings == 0
             && game.demoMode != "partida" && !game.showObraComplete {
             // Abajo del lote, sobre el borde de adelante (sin tapar la tierra)
-            let front = screen(SIMD3(Float(W) * 0.5, 0, Float(D) - 1.5))
-            overlay.showHint(at: CGPoint(x: size.width / 2, y: front.y))
+            let spot = screen(SIMD3(Float(W) * 0.5, 0, Float(D) * 0.6))
+            overlay.showHint(at: CGPoint(x: size.width / 2, y: spot.y))
         }
     }
 

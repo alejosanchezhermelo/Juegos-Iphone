@@ -19,7 +19,7 @@ enum TerrainTextures {
             for k in 0..<40 {
                 let x = CGFloat.random(in: 0..<S, using: &rng), y = CGFloat.random(in: 0..<S, using: &rng)
                 let r = CGFloat.random(in: 18...60, using: &rng)
-                let c = UIColor(white: k % 2 == 0 ? 1.0 : 0.72, alpha: 0.35)
+                let c = UIColor(white: k % 2 == 0 ? 1.0 : 0.62, alpha: 0.4)
                 for dx in [-S, 0, S] {
                     for dy in [-S, 0, S] {
                         let center = CGPoint(x: x + dx, y: y + dy)
@@ -30,6 +30,15 @@ enum TerrainTextures {
                         }
                     }
                 }
+            }
+            // Terrones: manchas irregulares con sombra abajo y luz arriba
+            for _ in 0..<55 {
+                let x = CGFloat.random(in: 8..<(S - 8), using: &rng), y = CGFloat.random(in: 8..<(S - 8), using: &rng)
+                let r = CGFloat.random(in: 3...7, using: &rng)
+                ctx.setFillColor(UIColor(white: 0.55, alpha: 0.7).cgColor)
+                ctx.fillEllipse(in: CGRect(x: x - r, y: y - r * 0.5, width: r * 2.2, height: r * 1.5))
+                ctx.setFillColor(UIColor(white: 1.0, alpha: 0.8).cgColor)
+                ctx.fillEllipse(in: CGRect(x: x - r * 0.9, y: y - r * 0.8, width: r * 1.7, height: r * 1.1))
             }
             // Piedritas y granos
             for k in 0..<900 {
@@ -181,23 +190,26 @@ final class HeightTerrain {
 
     static func color(_ kind: CellKind) -> SIMD3<Float> {
         switch kind {
-        case .tierra: return SIMD3(0.62, 0.40, 0.24)
-        case .tosca: return SIMD3(0.86, 0.71, 0.47)
-        case .piedra: return SIMD3(0.55, 0.56, 0.60)
+        case .tierra: return SIMD3(0.54, 0.32, 0.17)
+        case .tosca: return SIMD3(0.90, 0.63, 0.34)
+        case .piedra: return SIMD3(0.52, 0.54, 0.58)
         case .tesoro: return SIMD3(0.95, 0.78, 0.3)
         }
     }
 
     private func layerColor(x: Float, z: Float, depth d: Float) -> SIMD3<Float> {
-        if d < 0.04 { return SIMD3(0.70, 0.48, 0.30) }          // tierra de arriba (sin tocar)
-        // Promedio de tres muestras: bordes de capa suaves
-        var c = SIMD3<Float>(0, 0, 0)
-        for o: Float in [-0.14, 0, 0.14] {
-            c += Self.color(game.layer(x: x, z: z, depth: max(0, d + o)))
-        }
-        c /= 3
+        // Manchas grandes (tierra más húmeda o más seca) para que el lote no sea una superficie lisa
+        let patch = 0.09 * sin(x * 0.55 + 1.3) * cos(z * 0.47 - 0.4) + 0.06 * sin(x * 1.3 - z * 0.9)
+        if d < 0.04 { return SIMD3<Float>(0.67, 0.43, 0.25) * (1 + patch) }   // tierra de arriba (sin tocar)
+        // Capas con borde neto (franjas) y una línea oscura en cada cambio de capa
+        let kind = game.layer(x: x, z: z, depth: d)
+        var c = Self.color(kind)
+        let up = game.layer(x: x, z: z, depth: max(0, d - 0.09))
+        let down = game.layer(x: x, z: z, depth: d + 0.09)
+        if up != kind || down != kind { c *= 0.8 }
         let t = d / max(H, 0.01)
-        c *= (1 - 0.22 * t)                                       // más oscuro abajo
+        c *= (1 - 0.3 * t)                                        // más oscuro abajo
+        c *= (1 + patch * 0.6)
         if d > H - 0.05 { c = c * 0.8 + SIMD3(0.08, 0.06, 0.05) } // fondo del pozo
         let n = 0.05 * sin(x * 3.1 + z * 2.3) * cos(z * 2.7 - x * 1.3)
         return c * (1 + n)
@@ -277,9 +289,10 @@ final class HeightTerrain {
                 let c = layerColor(x: x, z: z, depth: dd)
                 // Sombreado de contacto en el fondo de los taludes
                 let around = (d(i + 2, j) + d(i - 2, j) + d(i, j + 2) + d(i, j - 2)) * 0.25
-                let ao = max(0.72, 1 - max(0, dd - around) * 0.0 - max(0, around - dd) * 0.0)
-                let cavity = max(0.7, 1 - max(0, dd - around) * 0.25)
-                let l = ao * cavity
+                let cavity = max(0.62, 1 - max(0, dd - around) * 0.4)       // pie de talud más oscuro
+                let ridge = 1 + min(0.12, max(0, around - dd) * 0.25)       // cantos más claros
+                let steep = 1 - n.y
+                let l = cavity * ridge * (1 - 0.32 * steep)
                 col += [c.x * l, c.y * l, c.z * l, 1]
             }
         }
@@ -312,7 +325,7 @@ final class HeightTerrain {
                         pos += [p.x, -yd, p.y]
                         nor += [inward.x, inward.y, inward.z]
                         uv += [(p.x + p.y) * 0.32, yd * 0.32]
-                        let c = layerColor(x: p.x, z: p.y, depth: yd) * (0.9 - 0.15 * f)
+                        let c = layerColor(x: p.x, z: p.y, depth: yd) * (0.82 - 0.2 * f)
                         col += [c.x, c.y, c.z, 1]
                     }
                 }
