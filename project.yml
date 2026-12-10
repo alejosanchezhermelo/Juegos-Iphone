@@ -1,0 +1,24 @@
+name: ObraEnMarcha
+options:
+  bundleIdPrefix: com.alejo
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  ObraEnMarcha:
+    type: application
+    platform: iOS
+    sources: [ObraEnMarcha]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alejo.obraenmarcha
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Obra en Marcha"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        INFOPLIST_KEY_UIStatusBarHidden: YES
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: NO
