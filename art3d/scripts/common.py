@@ -75,10 +75,20 @@ PAL = {
 _MATS = {}
 
 
-def mat(name, hexcol=None, rough=0.7, metal=0.0, cull=True):
-    """Flat-colour Principled material (exported as UsdPreviewSurface)."""
+# simple PBR presets (roughness, metallic) for the named palette colours
+PBR = {'yellow': (0.38, 0.0), 'orange': (0.4, 0.0), 'orange_dark': (0.42, 0.0), 'red': (0.45, 0.0),
+       'dark': (0.6, 0.05), 'darkgrey': (0.55, 0.15), 'grey': (0.5, 0.25), 'steel': (0.32, 0.65),
+       'chrome': (0.18, 0.8), 'glass': (0.08, 0.1), 'black': (0.85, 0.0), 'rubber': (0.9, 0.0),
+       'rim': (0.4, 0.45), 'headlight': (0.15, 0.1), 'dirt': (0.95, 0.0), 'dirt_dark': (0.95, 0.0)}
+
+
+def mat(name, hexcol=None, rough=None, metal=None, cull=True):
+    """Principled material (exported as UsdPreviewSurface). Roughness/metal from PBR presets."""
     if name in _MATS:
         return _MATS[name]
+    pr, pm = PBR.get(name, (0.7, 0.0))
+    rough = pr if rough is None else rough
+    metal = pm if metal is None else metal
     hexcol = hexcol or PAL[name]
     m = bpy.data.materials.new(name)
     m.use_nodes = True
@@ -108,9 +118,18 @@ def _new_obj(name, bm, material=None, parent=None, loc=(0, 0, 0)):
     ob.location = loc
     if parent is not None:
         ob.parent = parent
-    for p in me.polygons:
-        p.use_smooth = False
+    smooth(ob)
     return ob
+
+
+SMOOTH_ANGLE = math.radians(35)
+
+
+def smooth(ob, angle=None):
+    """Smooth shading with 'auto smooth' (edges sharper than `angle` stay hard)."""
+    me = ob.data
+    me.shade_smooth()
+    me.set_sharp_from_angle(angle=SMOOTH_ANGLE if angle is None else angle)
 
 
 def _bevel(bm, width, segments=1, edges=None):

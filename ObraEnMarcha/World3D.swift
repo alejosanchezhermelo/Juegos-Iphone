@@ -412,13 +412,13 @@ final class GameWorld: NSObject {
             groundPhysics.addChildNode(pn)
         }
         // Pasto alrededor (cuatro rectángulos que dejan el hueco del lote)
-        let grass = TerrainAtlas.grassImage()
+        let grass = TerrainTextures.grassImage()
         plane(-far, Wf + far, -far, 0, y: 0, image: grass, tile: 8, physics: true)
         plane(-far, Wf + far, Df, Df + far, y: 0, image: grass, tile: 8, physics: true)
         plane(-far, 0, 0, Df, y: 0, image: grass, tile: 8, physics: true)
         plane(Wf, Wf + far, 0, Df, y: 0, image: grass, tile: 8, physics: true)
         // Tierra apisonada del obrador alrededor del pozo
-        let dirt = TerrainAtlas.packedDirtImage()
+        let dirt = TerrainTextures.packedDirtImage()
         plane(-apron, Wf + apron, -apron, 0, y: 0.012, image: dirt, tile: 4, physics: false)
         plane(-apron, 0, 0, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)
         plane(Wf, Wf + apron, 0, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)

@@ -58,20 +58,36 @@ def build():
                     kp.handle_left.y *= s
                     kp.handle_right.y *= s
     s = 1.0
-    # held shovel, skinned to Fist.R (rest pose = T-pose, arm along -X in armature space)
+    # Y-up: parent everything under 'rig' rotated -90 deg about X
+    rig = C.make_root('rig')
+    arm.parent = rig
+    rig.matrix_world = C.R_YUP
+    bpy.context.view_layer.update()
+    return arm, body
+
+
+def attach_shovel(arm, ref_action):
+    """Shovel skinned 100 % to Fist.R. Its rest placement is solved so that in frame 0 of the
+    'dig' clip the shaft runs from the right fist forward-down (blade in front of the feet)."""
     sobjs = C.import_glb(SHOVEL)
     C.kenney_materials_tidy(sobjs)
     sh = [o for o in sobjs if o.type == 'MESH'][0]
     sh.name, sh.data.name = 'held_tool', 'held_tool_geo'
     smn, smx = C.bbox([sh])
-    fist = arm.data.bones['Fist.R']
-    k = (1.15 / s) / (smx.z - smn.z)          # 1.15 m in world -> armature units
-    grip = Vector(((smn.x + smx.x) / 2, (smn.y + smx.y) / 2, smx.z - 0.6 * (smx.z - smn.z)))
-    hand = (fist.head_local + fist.tail_local) / 2
-    # shaft along +X (character forward), blade forward-down 35 deg
-    Mt = (Matrix.Translation(hand) @ Matrix.Rotation(math.radians(125), 4, 'Y') @
-          Matrix.Diagonal((k, k, k, 1)) @ Matrix.Translation(-grip))
-    sh.data.transform(Mt)
+    k = 1.15 / (smx.z - smn.z)
+    grip = Vector(((smn.x + smx.x) / 2, (smn.y + smx.y) / 2, smn.z + 0.42 * (smx.z - smn.z)))   # Kenney shovel: handle at -Z, blade at +Z
+    arm.animation_data.action = ref_action
+    bpy.context.scene.frame_set(0)
+    pb = arm.pose.bones['Fist.R']
+    P = pb.matrix.copy()
+    hand = P @ Vector((0, pb.bone.length * 0.5, 0))
+    d = Vector((0.72, 0.0, -0.69)).normalized()          # from grip towards the blade
+    x_ax = Vector((0, 1, 0))
+    y_ax = d.cross(x_ax)
+    R = Matrix((x_ax, y_ax, d)).transposed().to_4x4()    # local +Z (blade) -> d
+    desired = Matrix.Translation(hand) @ R @ Matrix.Diagonal((k, k, k, 1)) @ Matrix.Translation(-grip)
+    rest = pb.bone.matrix_local @ P.inverted() @ desired
+    sh.data.transform(rest)
     sh.matrix_world = Matrix.Identity(4)
     sh.parent = arm
     sh.matrix_parent_inverse = Matrix.Identity(4)
@@ -80,12 +96,7 @@ def build():
     vg.add([v.index for v in sh.data.vertices], 1.0, 'REPLACE')
     md = sh.modifiers.new('skin', 'ARMATURE')
     md.object = arm
-    # Y-up: parent everything under 'rig' rotated -90 deg about X
-    rig = C.make_root('rig')
-    arm.parent = rig
-    rig.matrix_world = C.R_YUP
-    bpy.context.view_layer.update()
-    return arm, body
+    return sh
 
 
 def rot(arm, bone, axis, deg):
@@ -148,8 +159,10 @@ def export(clip):
     arm, body = build()
     sc = bpy.context.scene
     sc.render.fps = fps
+    dig_act, dig_end = custom(arm, 'dig')
+    attach_shovel(arm, dig_act)
     if src in ('dig', 'swing'):
-        act, end = custom(arm, src)
+        act, end = (dig_act, dig_end) if src == 'dig' else custom(arm, src)
         arm.animation_data.action = act
         start = 0
     else:
