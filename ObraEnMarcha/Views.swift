@@ -80,6 +80,7 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var holder = SceneHolder()
     @State private var showShop = false
+    @State private var showSettings = false
     @State private var topFrame: CGRect = .zero
     @State private var bottomFrame: CGRect = .zero
     @State private var coinFrame: CGRect = .zero
@@ -92,7 +93,10 @@ struct ContentView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                TopHUD()
+                TopHUD(onSettings: {
+                    Haptics.tap()
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { showSettings = true }
+                })
                 Spacer(minLength: 0)
                 BottomHUD(onSell: {
                     Haptics.tap()
@@ -100,6 +104,8 @@ struct ContentView: View {
                 }, onShop: {
                     Haptics.tap()
                     withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { showShop = true }
+                }, onDetonate: {
+                    holder.world?.detonate()
                 })
             }
             .padding(.top, 4)
@@ -113,10 +119,22 @@ struct ContentView: View {
                 .zIndex(5)
             }
 
+            if showSettings {
+                SettingsView(onClose: {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 0.9)) { showSettings = false }
+                })
+                .transition(.move(edge: .bottom))
+                .zIndex(6)
+            }
+
             if game.showObraComplete {
                 ObraCompleteView()
                     .transition(.opacity)
                     .zIndex(10)
+            } else if game.askDifficulty {
+                DifficultyPromptView()
+                    .transition(.opacity)
+                    .zIndex(12)
             } else if game.offlineEarnings > 0 {
                 OfflineView()
                     .transition(.opacity)
@@ -124,6 +142,7 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.25), value: game.showObraComplete)
+        .animation(.easeOut(duration: 0.25), value: game.askDifficulty)
         .animation(.easeOut(duration: 0.25), value: game.offlineEarnings > 0)
         .statusBarHidden(true)
         .onPreferenceChange(TopHUDFrameKey.self) { v in
@@ -140,6 +159,7 @@ struct ContentView: View {
         }
         .onAppear {
             if game.demoMode == "tienda" { showShop = true }
+            if game.demoMode == "ajustes" { showSettings = true }
             pushHUD()
         }
         .onReceive(autosave) { _ in if game.demoMode == nil { game.save() } }
@@ -363,18 +383,63 @@ struct Pulse: ViewModifier {
 
 struct TopHUD: View {
     @EnvironmentObject var game: GameState
+    var onSettings: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 7) {
                 MoneyCounter()
                 ToolChip()
+                if game.testMode {
+                    TestModeBadge()
+                }
             }
             Spacer(minLength: 4)
+            SettingsButton(action: onSettings)
+                .padding(.top, 4)
             ObraRing()
         }
         .padding(.horizontal, 14)
         .reportFrame(TopHUDFrameKey.self)
+    }
+}
+
+struct SettingsButton: View {
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "gearshape.fill")
+                .font(.system(size: 21, weight: .bold))
+                .foregroundColor(.white)
+                .shadow(color: Color.black.opacity(0.4), radius: 0, x: 0, y: 1.5)
+                .frame(width: 42, height: 42)
+                .background(
+                    Circle().fill(Color.black.opacity(0.42))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 1.5))
+                )
+                .shadow(color: Color.black.opacity(0.25), radius: 4, x: 0, y: 2)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Cartel de "MODO PRUEBA" (rayas de obra) para no confundirlo con la partida real.
+struct TestModeBadge: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "testtube.2")
+                .font(.system(size: 12, weight: .black))
+                .foregroundColor(.gYellow)
+            GameText(text: "MODO PRUEBA", size: 13, color: .white)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(Color(hex: 0x2A1A0E, alpha: 0.92)))
+        .padding(3)
+        .background(HazardStripes().clipShape(Capsule()))
+        .overlay(Capsule().strokeBorder(Color(hex: 0x2A1A0E), lineWidth: 1.5))
+        .shadow(color: Color.black.opacity(0.3), radius: 3, x: 0, y: 2)
     }
 }
 
@@ -457,11 +522,18 @@ struct MoneyCounter: View {
                 .rotation3DEffect(.degrees(spin), axis: (x: 0, y: 1, z: 0))
                 .reportFrame(CoinFrameKey.self)
                 .zIndex(1)
-            Color.clear
-                .frame(width: 0, height: 0)
-                .modifier(RollingMoney(value: game.money))
-                .animation(.easeOut(duration: 0.7), value: game.money)
-                .font(.game(27))
+            Group {
+                if game.testMode {
+                    Text("∞")
+                        .font(.system(size: 34, weight: .black, design: .rounded))
+                } else {
+                    Color.clear
+                        .frame(width: 0, height: 0)
+                        .modifier(RollingMoney(value: game.money))
+                        .animation(.easeOut(duration: 0.7), value: game.money)
+                        .font(.game(27))
+                }
+            }
                 .foregroundColor(.gYellow)
                 .shadow(color: .gInk, radius: 0, x: 0, y: 2)
                 .lineLimit(1)
@@ -490,10 +562,12 @@ struct BottomHUD: View {
     @EnvironmentObject var game: GameState
     var onSell: () -> Void
     var onShop: () -> Void
+    var onDetonate: () -> Void
 
     var body: some View {
         let away = game.truckAway
         VStack(spacing: 8) {
+            ToolHotbar(onLocked: onShop)
             LoadBar()
             HStack(spacing: 10) {
                 // Nunca se deshabilita: si no se puede vender, la escena avisa por qué (camión en viaje, vacía)
@@ -514,13 +588,187 @@ struct BottomHUD: View {
         }
         .padding(.horizontal, 14)
         .reportFrame(BottomHUDFrameKey.self)
-        .overlay(BoostRow().alignmentGuide(.top) { d in d.height + 8 }, alignment: .top)
+        .overlay(AboveBottomRow(onDetonate: onDetonate).alignmentGuide(.top) { d in d.height + 8 }, alignment: .top)
     }
 
     private var sellSubtitle: String? {
         if game.truckAway { return "vuelve enseguida" }
         guard game.load > 0 else { return "carretilla vacía" }
         return "+" + Fmt.money(max(1, (game.loadValue * game.sellMultiplier).rounded()))
+    }
+}
+
+/// Lo que flota encima del panel de abajo: impulsos activos y los controles de la dinamita.
+struct AboveBottomRow: View {
+    @EnvironmentObject var game: GameState
+    var onDetonate: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if game.toolID == .dynamite {
+                DynamiteControls(onDetonate: onDetonate)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            }
+            BoostRow()
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: game.toolID == .dynamite)
+    }
+}
+
+struct DynamiteControls: View {
+    @EnvironmentObject var game: GameState
+    var onDetonate: () -> Void
+
+    var body: some View {
+        let placed = game.placedCharges
+        let limit = min(game.chargesPerBlast, game.charges)
+        HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                GameImage(name: "tool_dinamita", size: 30, fallback: "flame.fill")
+                VStack(alignment: .leading, spacing: -2) {
+                    GameText(text: "\(placed) / \(limit)", size: 17, color: .white)
+                    Text(game.charges == 0 ? "sin cartuchos" : "quedan \(game.charges)")
+                        .font(.game(11))
+                        .foregroundColor(game.charges == 0 ? Color(hex: 0xFF8A7A) : .gYellow)
+                }
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 11)
+            .padding(.vertical, 4)
+            .background(GlassCapsule())
+
+            Button {
+                onDetonate()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "burst.fill")
+                        .font(.system(size: 19, weight: .black))
+                    GameText(text: "¡DETONAR!", size: 21, color: .white, shadow: Color.black.opacity(0.35))
+                }
+                .padding(.horizontal, 16)
+                .frame(height: 46)
+            }
+            .buttonStyle(ChunkyButtonStyle(face: .gRed, edge: .gRedDark, radius: 16, depth: 5))
+            .disabled(placed == 0)
+            .modifier(Pulse(active: placed > 0))
+        }
+    }
+}
+
+// MARK: - Barra de herramientas (las compradas se conservan; se cambia con un toque)
+
+struct ToolHotbar: View {
+    @EnvironmentObject var game: GameState
+    var onLocked: () -> Void
+
+    var body: some View {
+        GeometryReader { g in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(0..<game.unlocked, id: \.self) { i in
+                            HotbarSlot(index: i, selected: i == game.selectedTool) {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { game.selectTool(i) }
+                            }
+                            .id(i)
+                        }
+                        if let next = game.nextTool {
+                            LockedSlot(tool: next, action: onLocked)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: g.size.width, minHeight: g.size.height)
+                }
+                .onAppear { proxy.scrollTo(game.selectedTool, anchor: .center) }
+                .onChange(of: game.selectedTool) { i in
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(i, anchor: .center) }
+                }
+            }
+        }
+        .frame(height: 66)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.black.opacity(0.42))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 1.5))
+                .shadow(color: Color.black.opacity(0.25), radius: 4, x: 0, y: 2)
+        )
+    }
+}
+
+struct HotbarSlot: View {
+    @EnvironmentObject var game: GameState
+    let index: Int
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let tool = Catalog.tools[index]
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    shape.fill(selected
+                               ? LinearGradient(colors: [Color(hex: 0xFFF1B8), Color(hex: 0xFFC94A)],
+                                                startPoint: .top, endPoint: .bottom)
+                               : LinearGradient(colors: [Color.white.opacity(0.2), Color.white.opacity(0.08)],
+                                                startPoint: .top, endPoint: .bottom))
+                    GameImage(name: tool.image, size: 42, fallback: "hammer.fill")
+                }
+                .frame(width: 50, height: 50)
+                .overlay(shape.strokeBorder(selected ? Color.gOrangeDark : Color.white.opacity(0.22),
+                                            lineWidth: selected ? 3 : 1.5))
+                if tool.id == .dynamite {
+                    Text("\(game.charges)")
+                        .font(.game(12))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 20, minHeight: 18)
+                        .background(Capsule().fill(game.charges > 0 ? Color.gRed : Color(hex: 0x6B6157)))
+                        .overlay(Capsule().strokeBorder(Color.white, lineWidth: 1.5))
+                        .offset(x: 6, y: -6)
+                }
+            }
+            .scaleEffect(selected ? 1.08 : 1)
+            .offset(y: selected ? -2 : 0)
+            .shadow(color: selected ? Color.gYellow.opacity(0.6) : .clear, radius: 6)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// La próxima herramienta, bloqueada: un toque abre la tienda.
+struct LockedSlot: View {
+    @EnvironmentObject var game: GameState
+    let tool: Tool
+    let action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        Button(action: action) {
+            ZStack {
+                shape.fill(Color.black.opacity(0.35))
+                GameImage(name: tool.image, size: 38, fallback: "hammer.fill")
+                    .colorMultiply(Color(white: 0.15))
+                    .opacity(0.75)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 15, weight: .black))
+                    .foregroundColor(.gYellow)
+                    .shadow(color: .black, radius: 0, x: 0, y: 1.5)
+                    .offset(y: -6)
+                Text(Fmt.money(game.toolCost(tool)))
+                    .font(.game(10))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 3)
+                    .offset(y: 15)
+            }
+            .frame(width: 50, height: 50)
+            .overlay(shape.strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                .foregroundColor(Color.white.opacity(0.35)))
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -626,11 +874,16 @@ struct BoostBadge: View {
     }
 }
 
-// MARK: - Tienda
+// MARK: - Hoja con estilo de juego (tienda y ajustes)
 
-struct ShopView: View {
-    @EnvironmentObject var game: GameState
+struct GameSheet<Content: View>: View {
+    let title: String
+    let icon: String
+    var symbol: String = "cart.fill"
+    var showMoney = true
     var onClose: () -> Void
+    @ViewBuilder var content: () -> Content
+    @EnvironmentObject var game: GameState
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -645,15 +898,7 @@ struct ShopView: View {
                     .overlay(Rectangle().stroke(Color.gBrownDark, lineWidth: 2))
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 12) {
-                        toolSection
-                        upgradeSection
-                        crewSection
-                        boostSection
-                        Text("Todo se paga con la plata que ganás en el juego.")
-                            .font(.gameBody(12))
-                            .foregroundColor(Color.gCream.opacity(0.6))
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 4)
+                        content()
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 14)
@@ -678,19 +923,29 @@ struct ShopView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            GameImage(name: "icon_shop", size: 44, fallback: "cart.fill")
-            GameText(text: "TIENDA", size: 32, color: .gYellow)
+            GameImage(name: icon, size: 44, fallback: symbol)
+            GameText(text: title, size: 32, color: .gYellow)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
             Spacer(minLength: 4)
-            HStack(spacing: 4) {
-                GameImage(name: "icon_coin", size: 26, fallback: "dollarsign.circle.fill")
-                GameText(text: Fmt.money(game.money), size: 18, color: .gYellow)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+            if showMoney {
+                HStack(spacing: 4) {
+                    GameImage(name: "icon_coin", size: 26, fallback: "dollarsign.circle.fill")
+                    if game.testMode {
+                        Text("∞")
+                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .foregroundColor(.gYellow)
+                    } else {
+                        GameText(text: Fmt.money(game.money), size: 18, color: .gYellow)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                    }
+                }
+                .padding(.leading, 5)
+                .padding(.trailing, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(Color.black.opacity(0.35)))
             }
-            .padding(.leading, 5)
-            .padding(.trailing, 10)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(Color.black.opacity(0.35)))
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 17, weight: .black))
@@ -703,20 +958,75 @@ struct ShopView: View {
         .padding(.top, 14)
         .padding(.bottom, 10)
     }
+}
 
-    private var toolSection: some View {
+// MARK: - Tienda
+
+struct ShopView: View {
+    @EnvironmentObject var game: GameState
+    var onClose: () -> Void
+    @State private var tab: Int?
+
+    var body: some View {
+        GameSheet(title: "TIENDA", icon: "icon_shop", onClose: onClose) {
+            newToolSection
+            upgradeToolSection
+            if game.unlocked > Catalog.index(of: .dynamite) {
+                explosivesSection
+            }
+            upgradeSection
+            crewSection
+            boostSection
+            Text(game.testMode ? "Modo prueba: comprar no gasta plata." : "Todo se paga con la plata que ganás en el juego.")
+                .font(.gameBody(12))
+                .foregroundColor(Color.gCream.opacity(0.6))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+        }
+    }
+
+    private var current: Int { min(tab ?? game.selectedTool, game.unlocked - 1) }
+
+    private var newToolSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle(text: "HERRAMIENTAS")
-            ToolCard(tool: game.tool, compare: nil, price: nil, action: nil)
+            SectionTitle(text: "NUEVA HERRAMIENTA")
             if let t = game.nextTool {
-                ToolCard(tool: t, compare: game.tool, price: t.price, action: { game.buyNextTool() })
+                NewToolCard(tool: t, compare: game.bestTool)
             } else {
-                Text("¡Ya tenés la máquina más grande!")
+                Text("¡Ya tenés todas las herramientas, hasta la rotopala!")
                     .font(.game(16))
                     .foregroundColor(.gCream)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
                     .padding(10)
             }
+        }
+    }
+
+    private var upgradeToolSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(text: "MEJORAR HERRAMIENTAS")
+            ToolTabs(selected: current) { i in
+                Haptics.tap()
+                tab = i
+            }
+            ToolUpgradePanel(index: current)
+        }
+    }
+
+    private var explosivesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionTitle(text: "EXPLOSIVOS")
+            UpgradeCard(symbol: "flame.fill", tint: .gRed,
+                        title: "1 cartucho",
+                        detail: "Tenés \(game.charges) en el depósito",
+                        level: nil, maxLevel: nil,
+                        price: game.chargeCost, action: { game.buyCharges(1) })
+            UpgradeCard(symbol: "shippingbox.fill", tint: .gRed,
+                        title: "Caja de 10 cartuchos",
+                        detail: "Sale como 8: te ahorrás dos",
+                        level: nil, maxLevel: nil,
+                        price: game.chargePackCost, action: { game.buyCharges(10) })
         }
     }
 
@@ -725,19 +1035,14 @@ struct ShopView: View {
             SectionTitle(text: "MEJORAS")
             ShopCard(icon: "icon_carretilla", fallback: "cart.fill",
                      title: "Carretilla más grande",
-                     detail: "Carga \(game.capacity) › \(game.nextCapacity)",
+                     detail: game.capacityMaxed ? "Carga \(game.capacity)" : "Carga \(game.capacity) › \(game.nextCapacity)",
                      level: game.capacityLevel, maxLevel: nil,
-                     price: game.capacityCost, action: { game.buyCapacity() })
-            ShopCard(icon: "icon_speed", fallback: "hare.fill",
-                     title: "Velocidad",
-                     detail: game.speedMaxed ? "¡Al máximo!" : "Cavás un 20% más rápido",
-                     level: game.speedLevel, maxLevel: 15,
-                     price: game.speedMaxed ? nil : game.speedCost, action: { game.buySpeed() })
+                     price: game.capacityMaxed ? nil : game.capacityCost, action: { game.buyCapacity() })
             ShopCard(icon: "icon_value", fallback: "diamond.fill",
                      title: "Mejor precio",
-                     detail: "Cada carga paga un 22% más",
+                     detail: "Cada carga paga un 25% más",
                      level: game.valueLevel, maxLevel: nil,
-                     price: game.valueCost, action: { game.buyValue() })
+                     price: game.valueMaxed ? nil : game.valueCost, action: { game.buyValue() })
         }
     }
 
@@ -766,6 +1071,189 @@ struct ShopView: View {
                      level: nil, maxLevel: nil,
                      price: game.coffeeCost, action: { game.buyCoffee() })
         }
+    }
+}
+
+/// Fila de íconos para elegir qué herramienta mejorar.
+struct ToolTabs: View {
+    @EnvironmentObject var game: GameState
+    let selected: Int
+    let onSelect: (Int) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(0..<game.unlocked, id: \.self) { i in
+                    let on = i == selected
+                    Button {
+                        onSelect(i)
+                    } label: {
+                        GameImage(name: Catalog.tools[i].image, size: 40, fallback: "hammer.fill")
+                            .frame(width: 52, height: 52)
+                            .background(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(on ? Color.gCream : Color.black.opacity(0.25))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(on ? Color.gOrange : Color.white.opacity(0.15), lineWidth: on ? 3 : 1.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.vertical, 3)
+            .padding(.horizontal, 2)
+        }
+    }
+}
+
+struct ToolUpgradePanel: View {
+    @EnvironmentObject var game: GameState
+    let index: Int
+
+    var body: some View {
+        let t = Catalog.tools[index]
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 11) {
+                IconTile(icon: t.image, fallback: "hammer.fill", size: 62, tint: Color(hex: 0xFFE08A))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(t.name)
+                        .font(.game(19))
+                        .foregroundColor(.gInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                    Text(t.blurb)
+                        .font(.gameBody(12))
+                        .foregroundColor(Color.gInk.opacity(0.68))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 2)
+                if index == game.selectedTool {
+                    Text("EN USO")
+                        .font(.game(12))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.gGreen))
+                } else {
+                    Button {
+                        game.selectTool(index)
+                    } label: {
+                        GameText(text: "USAR", size: 15, color: .white, shadow: Color.black.opacity(0.3))
+                            .padding(.horizontal, 10)
+                            .frame(height: 34)
+                    }
+                    .buttonStyle(ChunkyButtonStyle(face: .gBlue, edge: .gBlueDark, radius: 10, depth: 4))
+                    .fixedSize()
+                }
+            }
+            .padding(11)
+            .background(CardBackground())
+            .padding(.bottom, 5)
+
+            ForEach(t.upgrades, id: \.rawValue) { kind in
+                let l = game.level(index, kind)
+                UpgradeCard(symbol: kind.symbol, tint: .gOrange,
+                            title: kind.title,
+                            detail: UpgradeText.detail(t, kind, l),
+                            level: l, maxLevel: kind.maxLevel,
+                            price: game.upgradeCost(index, kind),
+                            action: { game.buyUpgrade(index, kind) })
+            }
+        }
+    }
+}
+
+enum UpgradeText {
+    private static func n(_ v: Float) -> String {
+        String(format: "%.1f", v).replacingOccurrences(of: ".", with: ",")
+    }
+
+    static func detail(_ t: Tool, _ kind: UpgradeKind, _ l: Int) -> String {
+        let a = Float(l), b = Float(min(l + 1, kind.maxLevel))
+        let maxed = l >= kind.maxLevel
+        func pair(_ f: (Float) -> Float, _ label: String) -> String {
+            maxed ? "\(label) \(n(f(a)))" : "\(label) \(n(f(a))) › \(n(f(b)))"
+        }
+        switch kind {
+        case .size:
+            return pair({ t.radius * (1 + 0.12 * $0) }, t.id == .skidsteer ? "Ancho" : "Alcance")
+        case .force:
+            return pair({ t.force * (1 + 0.3 * $0) }, "Fuerza")
+        case .speed:
+            if t.id == .backhoe || t.id == .excavator {
+                return pair({ Float(t.interval) / (1 + 0.15 * $0) }, "Espera (s)")
+            }
+            return pair({ (1 + 0.15 * $0) * 100 }, "Ritmo %")
+        case .blast:
+            return pair({ t.radius * (1 + 0.12 * $0) }, "Cráter")
+        case .charges:
+            return maxed ? "\(2 + l) cartuchos juntos" : "\(2 + l) › \(3 + l) cartuchos juntos"
+        }
+    }
+}
+
+struct SymbolTile: View {
+    let symbol: String
+    var tint: Color = .gOrange
+    var size: CGFloat = 62
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(RadialGradient(colors: [Color.white, Color(hex: 0xFFE7A6)], center: .topLeading,
+                                     startRadius: 2, endRadius: size))
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.gBrown.opacity(0.5), lineWidth: 2)
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.42, weight: .black))
+                .foregroundColor(tint)
+                .shadow(color: Color.gBrownDark.opacity(0.45), radius: 0, x: 0, y: 2)
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+struct UpgradeCard: View {
+    let symbol: String
+    var tint: Color
+    let title: String
+    let detail: String
+    var level: Int?
+    var maxLevel: Int?
+    let price: Double?
+    let action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 11) {
+            SymbolTile(symbol: symbol, tint: tint)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.game(18))
+                    .foregroundColor(.gInk)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(detail)
+                    .font(.gameBody(12.5))
+                    .foregroundColor(Color.gInk.opacity(0.68))
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let level = level {
+                    LevelPips(level: level, maxLevel: maxLevel)
+                }
+            }
+            Spacer(minLength: 2)
+            if let p = price {
+                PriceButton(price: p, action: action)
+            } else {
+                GameText(text: "MÁX", size: 18, color: .gGreen)
+                    .frame(minWidth: 92)
+            }
+        }
+        .padding(11)
+        .background(CardBackground())
+        .padding(.bottom, 5)
     }
 }
 
@@ -811,7 +1299,7 @@ struct PriceButton: View {
     let action: () -> Void
 
     var body: some View {
-        let ok = game.money >= price
+        let ok = game.canAfford(price)
         Button(action: action) {
             HStack(spacing: 4) {
                 GameImage(name: "icon_coin", size: 22, fallback: "dollarsign.circle.fill")
@@ -893,50 +1381,51 @@ struct ShopCard: View {
     }
 }
 
-struct ToolCard: View {
+struct NewToolCard: View {
     @EnvironmentObject var game: GameState
     let tool: Tool
-    let compare: Tool?
-    let price: Double?
-    let action: (() -> Void)?
+    let compare: Tool
 
     var body: some View {
-        let isCurrent = compare == nil
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(RadialGradient(colors: [Color.white, isCurrent ? Color(hex: 0xFFE08A) : Color(hex: 0xBFE6FF)],
-                                         center: .topLeading, startRadius: 2, endRadius: 100))
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.gBrown.opacity(0.5), lineWidth: 2)
-                GameImage(name: tool.image, size: 74, fallback: "hammer.fill")
-            }
-            .frame(width: 86, height: 86)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(RadialGradient(colors: [Color.white, Color(hex: 0xBFE6FF)],
+                                             center: .topLeading, startRadius: 2, endRadius: 100))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(Color.gBrown.opacity(0.5), lineWidth: 2)
+                    GameImage(name: tool.image, size: 74, fallback: "hammer.fill")
+                }
+                .frame(width: 86, height: 86)
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text(tool.name)
-                        .font(.game(19))
-                        .foregroundColor(.gInk)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                    Text(isCurrent ? "EN USO" : "PRÓXIMA")
-                        .font(.game(11))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(isCurrent ? Color.gGreen : Color.gOrange))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(tool.name)
+                            .font(.game(19))
+                            .foregroundColor(.gInk)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                        Text("NUEVA")
+                            .font(.game(11))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.gOrange))
+                    }
+                    HStack(spacing: 5) {
+                        StatChip(symbol: "scope", value: Int(tool.radius * 10), old: Int(compare.radius * 10))
+                        StatChip(symbol: "bolt.fill", value: Int(tool.force * 10), old: Int(compare.force * 10))
+                        StatChip(symbol: "shippingbox.fill", value: tool.capacity, old: compare.capacity)
+                    }
+                    PriceButton(price: game.toolCost(tool), action: { game.buyNextTool() })
                 }
-                HStack(spacing: 5) {
-                    StatChip(symbol: "scope", value: Int(tool.radius * 10), old: compare.map { Int($0.radius * 10) })
-                    StatChip(symbol: "bolt.fill", value: tool.power, old: compare.map { $0.power })
-                    StatChip(symbol: "shippingbox.fill", value: tool.capacity, old: compare.map { $0.capacity })
-                }
-                if let p = price, let a = action {
-                    PriceButton(price: p, action: a)
-                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
+            Text(tool.blurb + (tool.id == .dynamite ? " Trae 5 cartuchos de regalo." : ""))
+                .font(.gameBody(12.5))
+                .foregroundColor(Color.gInk.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(11)
         .background(CardBackground())
@@ -1187,6 +1676,259 @@ struct OfflineView: View {
             .overlay(GameImage(name: "icon_worker", size: 104, fallback: "person.fill").offset(y: -58),
                      alignment: .top)
             .padding(.horizontal, 30)
+            .scaleEffect(appeared ? 1 : 0.5)
+            .opacity(appeared ? 1 : 0)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.62)) { appeared = true }
+        }
+    }
+}
+
+// MARK: - Ajustes (dificultad y modo prueba)
+
+extension Difficulty {
+    var face: Color { [Color.gGreen, Color.gBlue, Color.gRed][rawValue] }
+    var edge: Color { [Color.gGreenDark, Color.gBlueDark, Color.gRedDark][rawValue] }
+    var symbol: String { ["leaf.fill", "hammer.fill", "flame.fill"][rawValue] }
+}
+
+struct SettingsView: View {
+    @EnvironmentObject var game: GameState
+    var onClose: () -> Void
+
+    var body: some View {
+        GameSheet(title: "AJUSTES", icon: "icon_settings", symbol: "gearshape.fill", showMoney: false, onClose: onClose) {
+            SectionTitle(text: "DIFICULTAD")
+            HStack(spacing: 8) {
+                ForEach(Difficulty.allCases, id: \.rawValue) { d in
+                    DifficultyOption(difficulty: d, selected: game.difficulty == d) {
+                        game.setDifficulty(d)
+                    }
+                }
+            }
+            Text(game.difficulty.summary + ". Se aplica desde ahora; lo que ya compraste no cambia.")
+                .font(.gameBody(13))
+                .foregroundColor(Color.gInk.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(CardBackground(radius: 14))
+                .padding(.bottom, 5)
+
+            SectionTitle(text: "MODO PRUEBA")
+            TestModeCard()
+            if game.testMode {
+                SectionTitle(text: "ATAJOS DE PRUEBA")
+                TestShortcuts()
+            }
+            Text("Obra en Marcha · versión \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")")
+                .font(.gameBody(12))
+                .foregroundColor(Color.gCream.opacity(0.5))
+                .frame(maxWidth: .infinity)
+                .padding(.top, 6)
+        }
+    }
+}
+
+struct DifficultyOption: View {
+    let difficulty: Difficulty
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: difficulty.symbol)
+                    .font(.system(size: 22, weight: .black))
+                GameText(text: difficulty.name.uppercased(), size: 16, color: .white, shadow: Color.black.opacity(0.35))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 66)
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20, weight: .black))
+                        .foregroundStyle(Color.white, Color.gInk)
+                        .offset(x: 5, y: -5)
+                }
+            }
+        }
+        .buttonStyle(ChunkyButtonStyle(face: selected ? difficulty.face : difficulty.face.opacity(0.45),
+                                       edge: selected ? difficulty.edge : difficulty.edge.opacity(0.5)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.white, lineWidth: selected ? 3 : 0)
+                .padding(.bottom, 6)
+        )
+        .scaleEffect(selected ? 1.0 : 0.95)
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: selected)
+    }
+}
+
+/// Interruptor grueso, con estilo de juego.
+struct GameSwitch: View {
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule()
+                    .fill(isOn ? Color.gGreen : Color(hex: 0x9A8F84))
+                    .overlay(Capsule().strokeBorder(Color.gBrownDark, lineWidth: 2.5))
+                Circle()
+                    .fill(LinearGradient(colors: [Color.white, Color.gCreamDark], startPoint: .top, endPoint: .bottom))
+                    .overlay(Circle().strokeBorder(Color.gBrownDark, lineWidth: 2.5))
+                    .padding(3)
+                    .shadow(color: Color.black.opacity(0.25), radius: 2, x: 0, y: 2)
+            }
+            .frame(width: 66, height: 38)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isOn)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct TestModeCard: View {
+    @EnvironmentObject var game: GameState
+
+    var body: some View {
+        HStack(spacing: 11) {
+            SymbolTile(symbol: "testtube.2", tint: .gPurple)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Modo prueba")
+                    .font(.game(18))
+                    .foregroundColor(.gInk)
+                Text(game.testMode
+                     ? "Estás en la partida de prueba: plata infinita. Apagalo para volver a tu partida, tal cual la dejaste."
+                     : "Partida aparte con plata infinita y atajos. Tu partida real queda guardada y vuelve intacta al apagarlo.")
+                    .font(.gameBody(12.5))
+                    .foregroundColor(Color.gInk.opacity(0.68))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 2)
+            GameSwitch(isOn: game.testMode) {
+                Haptics.hit(0.6)
+                withAnimation(.easeOut(duration: 0.2)) { game.setTestMode(!game.testMode) }
+            }
+        }
+        .padding(11)
+        .background(CardBackground())
+        .padding(.bottom, 5)
+    }
+}
+
+struct TestShortcuts: View {
+    @EnvironmentObject var game: GameState
+
+    var body: some View {
+        let cols = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+        LazyVGrid(columns: cols, spacing: 10) {
+            ShortcutButton(symbol: "lock.open.fill", title: "Desbloquear todo", face: .gBlue, edge: .gBlueDark) {
+                game.testUnlockAll()
+            }
+            ShortcutButton(symbol: "arrow.up.circle.fill", title: "Mejoras al máximo", face: .gPurple, edge: .gPurpleDark) {
+                game.testMaxUpgrades()
+            }
+            ShortcutButton(symbol: "flame.fill", title: "+10 cartuchos", face: .gRed, edge: .gRedDark) {
+                game.testAddCharges()
+            }
+            ShortcutButton(symbol: "forward.fill", title: "Siguiente obra", face: .gGreen, edge: .gGreenDark) {
+                game.testNextObra()
+            }
+            ShortcutButton(symbol: "cart.fill", title: "Llenar carretilla", face: .gOrange, edge: .gOrangeDark) {
+                game.testFillLoad()
+            }
+            ShortcutButton(symbol: "arrow.counterclockwise", title: "Reiniciar lote", face: Color(hex: 0x8A7A6A),
+                           edge: Color(hex: 0x5C5249)) {
+                game.testResetLot()
+            }
+        }
+        .padding(.bottom, 4)
+    }
+}
+
+struct ShortcutButton: View {
+    let symbol: String
+    let title: String
+    let face: Color
+    let edge: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .black))
+                GameText(text: title, size: 15, color: .white, shadow: Color.black.opacity(0.35))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+        }
+        .buttonStyle(ChunkyButtonStyle(face: face, edge: edge, radius: 14, depth: 5))
+    }
+}
+
+// MARK: - Partida nueva: se elige la dificultad
+
+struct DifficultyPromptView: View {
+    @EnvironmentObject var game: GameState
+    @State private var appeared = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.62).ignoresSafeArea()
+            SunRays().frame(width: 900, height: 900)
+
+            VStack(spacing: 10) {
+                Ribbon(text: game.testMode ? "¡PARTIDA DE PRUEBA!" : "¡OBRA NUEVA!")
+                Text("¿Qué tan difícil la querés? La podés cambiar cuando quieras en Ajustes.")
+                    .font(.gameBody(14))
+                    .foregroundColor(Color.gInk.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(Difficulty.allCases, id: \.rawValue) { d in
+                    Button {
+                        Haptics.success()
+                        game.difficulty = d
+                        game.askDifficulty = false
+                        game.save()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: d.symbol)
+                                .font(.system(size: 24, weight: .black))
+                                .frame(width: 34)
+                            VStack(alignment: .leading, spacing: 0) {
+                                GameText(text: d.name.uppercased(), size: 21, color: .white, shadow: Color.black.opacity(0.35))
+                                Text(d.summary)
+                                    .font(.gameBody(11))
+                                    .foregroundColor(Color.white.opacity(0.92))
+                                    .lineLimit(2)
+                                    .minimumScaleFactor(0.8)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ChunkyButtonStyle(face: d.face, edge: d.edge))
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 66)
+            .padding(.bottom, 16)
+            .background(CardBackground(radius: 28))
+            .overlay(GameImage(name: "icon_crane", size: 110, fallback: "building.2.fill").offset(y: -60),
+                     alignment: .top)
+            .padding(.horizontal, 24)
             .scaleEffect(appeared ? 1 : 0.5)
             .opacity(appeared ? 1 : 0)
         }

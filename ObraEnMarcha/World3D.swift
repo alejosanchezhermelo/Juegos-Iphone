@@ -76,13 +76,24 @@ final class GameWorld: NSObject {
     private let toolRig = SCNNode()
     private let toolPivot = SCNNode()
     private var toolModel: SCNNode?
+    private var toolBit: SCNNode?
+    private var toolBitRest = SCNVector3Zero
     private var shownTool = -1
+    private var toolID: ToolID = .hand
     private var machineRig: SCNNode?
     private var machineBody: SCNNode?
     private var machineArm: SCNNode?
     private var machineArmRest = simd_quatf(angle: 0, axis: SIMD3(1, 0, 0))
     private var machineStick: SCNNode?
     private var machineStickRest = simd_quatf(angle: 0, axis: SIMD3(1, 0, 0))
+    private var machineBoom: SCNNode?
+    private var machineBoomRest = simd_quatf(angle: 0, axis: SIMD3(1, 0, 0))
+    private var machineWheel: SCNNode?
+    private var machineWheelRest = simd_quatf(angle: 0, axis: SIMD3(1, 0, 0))
+    private var machineWheels: [SCNNode] = []
+    private var wheelAngle: Float = 0
+    private var boomAngle: Float = 0
+    private var skidArm: Float = 0.3
     private var armAxis = SIMD3<Float>(1, 0, 0)
     private var armSign: Float = 1
     private var armStart: CFTimeInterval = -10
@@ -91,6 +102,28 @@ final class GameWorld: NSObject {
     private var machineS: Float = 0
     private var machineGoalS: Float = 0
     private var machineLook = SIMD3<Float>(0, 0, 0)
+    private var machineReach: Float = 5
+    private var machineOff: Float = 3.4
+    private var machineEnter: Float = 0
+    private var machineScale: Float = 1
+    // Minicargadora (anda por adentro del lote)
+    private var skidPos = SIMD3<Float>(0, 0, 0)
+    private var skidYaw: Float = .pi
+    private var skidTarget: SIMD3<Float>?
+    private var skidTravel: Float = 0
+    // Martillo, retro/excavadora y rotopala
+    private var drillPoint: SIMD3<Float>?
+    private var lastBuzz: CFTimeInterval = 0
+    private var pendingBite: (point: SIMD3<Float>, normal: SIMD3<Float>, time: CFTimeInterval)?
+    private var wheelPoint: SIMD3<Float>?
+    // Dinamita
+    private var chargeNodes: [SCNNode] = []
+    private var detonator: SCNNode?
+    private var detonatorPlunger: SCNNode?
+    private var detonating = false
+    private let blastLight = SCNNode()
+    private var sparkImage: UIImage?
+    private var fireMaterial: SCNMaterial?
 
     // Camión
     private let truckRig = SCNNode()
@@ -98,6 +131,9 @@ final class GameWorld: NSObject {
     private var wheelRadius: Float = 0.6
     private let mound = SCNNode()
     private var dumpLoad: SCNNode?
+    private var truckBed: SCNNode?
+    private var dumpFill: Float = 0
+    private var dumpDusted = false
     private var moundBase = SIMD3<Float>(0, 0, 0)
     private var moundSize = SIMD3<Float>(1, 1, 1)
     private var truckPark = SIMD3<Float>(0, 0, 0)
@@ -114,6 +150,7 @@ final class GameWorld: NSObject {
         let anchor: SIMD2<Float>
         let inward: SIMD2<Float>
         let animated: Bool
+        let model: SCNNode
     }
     private var workerNodes: [WorkerRig] = []
     private var shownWorkers = -1
@@ -146,6 +183,10 @@ final class GameWorld: NSObject {
     private var lastBreak: CFTimeInterval = 0
     private var lastHit: TerrainHit?
     private var lastProgressSave: CFTimeInterval = 0
+    private var queuedTap: CGPoint?
+    private var demoStep = 0
+    private var demoNext: CFTimeInterval = 0
+    private lazy var cheerClip: [String: SCNAnimation] = Self.loadClip("worker_cheer")
 
     init(game: GameState) {
         self.game = game
@@ -156,7 +197,7 @@ final class GameWorld: NSObject {
         setupView()
         setupScene()
         rebuildLot()
-        demoTouch = game.demoMode == "partida"
+        demoTouch = ["partida", "herramientas", "rotopala"].contains(game.demoMode ?? "")
         let l = CADisplayLink(target: self, selector: #selector(tick(_:)))
         l.preferredFramesPerSecond = 60
         l.add(to: .main, forMode: .common)
@@ -255,6 +296,14 @@ final class GameWorld: NSObject {
         scene.rootNode.addChildNode(fill)
 
         world.addChildNode(fxRoot)
+        let bl = SCNLight()
+        bl.type = .omni
+        bl.intensity = 0
+        bl.color = UIColor(hex: 0xFFB060)
+        bl.attenuationStartDistance = 3
+        bl.attenuationEndDistance = 34
+        blastLight.light = bl
+        world.addChildNode(blastLight)
         world.addChildNode(truckRig)
         world.addChildNode(toolRig)
         toolRig.addChildNode(toolPivot)
@@ -357,6 +406,7 @@ final class GameWorld: NSObject {
             popTreasure(k, at: pos, big: t.kind == 2)
             Haptics.success()
             shake(t.kind == 2 ? 0.45 : 0.3)
+            cheerWorkers()
             let title = t.kind == 2 ? "¡FÓSIL DE GLIPTODONTE!" : (t.kind == 1 ? "¡MONEDA ANTIGUA!" : "¡PEPITA DE ORO!")
             let sp = screen(pos + SIMD3(0, 2.5, 0))
             overlay.floatText(title, at: sp, color: Palette.gold, size: t.kind == 2 ? 24 : 22, rise: 70)
@@ -615,6 +665,7 @@ final class GameWorld: NSObject {
         // El camión de verdad trae su propia carga ("dump_load"): se usa esa y se esconde la pila procedural
         dumpLoad = model.childNode(withName: "dump_load", recursively: true)
         if dumpLoad != nil { mound.removeFromParentNode() }
+        truckBed = bed
         shownFill = -1
     }
 
@@ -663,11 +714,38 @@ final class GameWorld: NSObject {
         return g
     }
 
+    /// Polvo del volcado: una sola vez por viaje.
+    private func dumpedDustDone(_ t: Float) -> Bool {
+        if dumpDusted || t < 0.45 { return true }
+        dumpDusted = true
+        return false
+    }
+
     private func updateTruck(dt: Float) {
         let away: Float = 95
         let t = Float(now - truckPhaseTime)
         let oldX = truckX
         switch truckPhase {
+        case 4:
+            // Vuelca la caja antes de irse
+            func ease(_ x: Float) -> Float { let k = min(1, max(0, x)); return k * k * (3 - 2 * k) }
+            let a: Float = t < 0.35 ? 0.7 * ease(t / 0.35) : (t < 0.8 ? 0.7 : 0.7 * (1 - ease((t - 0.8) / 0.35)))
+            truckBed?.eulerAngles.z = a
+            if t > 0.3 { tripFill = max(0, dumpFill * (1 - (t - 0.3) / 0.4)) }
+            if !dumpedDustDone(t) {
+                let rear = truckRig.simdPosition + SIMD3(-3.8, 0.6, 0)
+                burst(dustSystems[0], at: rear)
+                for _ in 0..<5 {
+                    spawnClod(at: rear + SIMD3(0, 1.2, Float.random(in: -0.8...0.8)), kind: .tierra,
+                              velocity: SIMD3(Float.random(in: -4 ... -2), Float.random(in: 1...3), Float.random(in: -1...1)))
+                }
+            }
+            if t >= 1.15 {
+                truckBed?.eulerAngles.z = 0
+                truckPhase = 1
+                truckPhaseTime = now
+                tripFill = 0
+            }
         case 1:
             let d: Float = 1.7
             let k = min(1, t / d)
@@ -727,72 +805,225 @@ final class GameWorld: NSObject {
 
     // MARK: Herramienta en la mano o máquina
 
+    private static let up = SIMD3<Float>(0, 1, 0)
+
+    /// Dirección horizontal desde el centro del lote hacia un punto (para entrar y salir por el borde).
+    private func outward(from p: SIMD3<Float>) -> SIMD3<Float> {
+        var d = p - SIMD3(Float(W) / 2, 0, Float(D) / 2)
+        d.y = 0
+        return simd_length(d) > 0.1 ? simd_normalize(d) : SIMD3(0, 0, -1)
+    }
+
+    private func usageHint(_ id: ToolID) -> String {
+        switch id {
+        case .hand: return "Arrastrá para cavar con la mano"
+        case .shovel: return "Arrastrá para palear"
+        case .pickaxe: return "El pico parte la tosca"
+        case .jackhammer: return "Mantené apretado para perforar"
+        case .skidsteer: return "Arrastrá en línea para barrer"
+        case .backhoe: return "Tocá un punto para cavar"
+        case .dynamite: return "Tocá para poner cartuchos"
+        case .excavator: return "Tocá o arrastrá: ¡mordiscos enormes!"
+        case .bucketwheel: return "Arrastrá: la rueda no para"
+        }
+    }
+
     private func refreshTool() {
-        guard shownTool != game.toolIndex else { return }
-        shownTool = game.toolIndex
+        guard shownTool != game.selectedTool else { return }
+        let first = shownTool < 0
+        shownTool = game.selectedTool
         let tool = game.tool
+        toolID = tool.id
+        pendingBite = nil
+        drillPoint = nil
+        wheelPoint = nil
+        skidTarget = nil
+        clearCharges()
+        detonating = false
+
+        // Herramienta de mano anterior
         toolModel?.removeFromParentNode()
         toolModel = nil
-        machineRig?.removeFromParentNode()
+        toolBit = nil
+        toolPivot.removeAllActions()
+        toolPivot.simdPosition = .zero
+        toolPivot.simdOrientation = simd_quatf(angle: 0, axis: Self.up)
+        // La máquina anterior se va por el borde del lote
+        if let old = machineRig {
+            if first {
+                old.removeFromParentNode()
+            } else {
+                let out = outward(from: old.simdPosition) * 16
+                let go = SCNAction.move(by: SCNVector3(out.x, 0, out.z), duration: 0.6)
+                go.timingMode = .easeIn
+                old.runAction(.sequence([.group([go, .sequence([.wait(duration: 0.3), .fadeOut(duration: 0.3)])]),
+                                         .removeFromParentNode()]))
+            }
+        }
         machineRig = nil
-        machineArm = nil
         machineBody = nil
+        machineArm = nil
+        machineStick = nil
+        machineBoom = nil
+        machineWheel = nil
+        machineWheels = []
+        if let det = detonator {
+            if first {
+                det.removeFromParentNode()
+            } else {
+                det.runAction(.sequence([.scale(to: 0.01, duration: 0.25), .removeFromParentNode()]))
+            }
+        }
+        detonator = nil
+        detonatorPlunger = nil
 
-        // Aro de alcance
         if let torus = cursorRing.geometry as? SCNTorus {
-            torus.ringRadius = CGFloat(tool.radius)
+            torus.ringRadius = CGFloat(game.toolRadius)
         }
 
-        if tool.isMachine {
-            let k: Float = game.toolIndex >= 5 ? 1.2 : (game.toolIndex == 4 ? 1.15 : 1.4)
-            let m = ModelLibrary.instance(tool.model, fit: .scale(ModelLibrary.meters * k))
-            let rig = SCNNode()
-            let body = SCNNode()
-            body.addChildNode(m)
-            rig.addChildNode(body)
-            world.addChildNode(rig)
-            machineRig = rig
-            machineBody = body
-            machineArm = m.childNode(withName: "arm", recursively: true)
-            machineStick = machineArm?.childNode(withName: "stick", recursively: true)
-            machineArmRest = machineArm?.simdOrientation ?? machineArmRest
-            machineStickRest = machineStick?.simdOrientation ?? machineStickRest
-            // Los USDZ tienen el brazo a lo largo de X (gira en Z); el de reemplazo, a lo largo de Z (gira en X)
-            if ModelLibrary.fromBundle[tool.model] == true {
-                armAxis = SIMD3(0, 0, 1)
-                armSign = tool.model == "machine_backhoe" ? 1 : -1
-            } else {
-                armAxis = SIMD3(1, 0, 0)
-                armSign = 1
-            }
+        switch tool.id {
+        case .hand, .shovel, .pickaxe, .jackhammer:
+            buildHandTool(tool.id)
+        case .dynamite:
+            buildDetonator(animated: !first)
+        case .skidsteer, .backhoe, .excavator, .bucketwheel:
+            buildMachine(tool, animated: !first)
+        }
+        fitDirty = true
+        if !first {
+            overlay.floatText(usageHint(tool.id), at: CGPoint(x: view.bounds.width / 2, y: hudTop + 70),
+                              color: Palette.cream, size: 19, rise: 26)
+        }
+    }
+
+    private func buildHandTool(_ id: ToolID) {
+        switch id {
+        case .hand:
+            // Guante: la punta del índice (+X del modelo) apunta lejos de la cámara y hacia el suelo
+            let m = ModelLibrary.instance("tool_hand", fit: .length(1.6))
+            let spin = SCNNode()
+            spin.addChildNode(m)
+            m.simdPosition = SIMD3(-0.72, -0.26, 0)
+            spin.eulerAngles.y = .pi / 2
+            toolPivot.addChildNode(spin)
+            toolPivot.simdPosition = SIMD3(0, 0.15, 0.1)
+            toolPivot.simdEulerAngles = SIMD3(-0.5, 0, 0)
+            toolModel = spin
+        case .jackhammer:
+            let m = ModelLibrary.instance("tool_jackhammer", fit: .height(2.6))
+            toolPivot.addChildNode(m)
+            toolPivot.simdEulerAngles = SIMD3(0.16, 0, 0)
+            toolBit = m.childNode(withName: "bit", recursively: true)
+            toolBitRest = toolBit?.position ?? SCNVector3Zero
+            toolModel = m
+        case .pickaxe:
+            let m = ModelLibrary.instance("tool_pickaxe", fit: .height(2.3))
+            toolPivot.addChildNode(m)
+            toolPivot.simdPosition = SIMD3(0, 0.7, 1.9)
+            toolPivot.simdEulerAngles = SIMD3(0.2, 0, 0)
+            toolModel = m
+        default:
+            let m = ModelLibrary.instance("tool_shovel", fit: .height(2.4))
+            m.simdPosition = SIMD3(0, -2.4, 0)
+            toolPivot.addChildNode(m)
+            toolPivot.simdPosition = SIMD3(0, 1.6, 1.15)
+            toolPivot.simdEulerAngles = SIMD3(0.62, 0, 0)
+            toolModel = m
+        }
+    }
+
+    private func buildMachine(_ tool: Tool, animated: Bool) {
+        let k: Float
+        switch tool.id {
+        case .skidsteer: k = 1.4
+        case .backhoe: k = 1.15
+        case .bucketwheel: k = 0.5
+        default: k = 1.2
+        }
+        machineScale = ModelLibrary.meters * k
+        let m = ModelLibrary.instance(tool.model, fit: .scale(machineScale))
+        let rig = SCNNode()
+        let body = SCNNode()
+        body.addChildNode(m)
+        rig.addChildNode(body)
+        world.addChildNode(rig)
+        machineRig = rig
+        machineBody = body
+        machineArm = m.childNode(withName: "arm", recursively: true)
+        machineStick = machineArm?.childNode(withName: "stick", recursively: true)
+        machineArmRest = machineArm?.simdOrientation ?? machineArmRest
+        machineStickRest = machineStick?.simdOrientation ?? machineStickRest
+        machineBoom = m.childNode(withName: "boom", recursively: true)
+        machineBoomRest = machineBoom?.simdOrientation ?? machineBoomRest
+        machineWheel = machineBoom?.childNode(withName: "wheel", recursively: true)
+        machineWheelRest = machineWheel?.simdOrientation ?? machineWheelRest
+        wheelAngle = 0
+        boomAngle = 0
+        machineWheels = []
+        m.enumerateHierarchy { n, _ in
+            if let name = n.name, name.hasPrefix("wheel_") { self.machineWheels.append(n) }
+        }
+        // Los USDZ tienen el brazo a lo largo de X (gira en Z); el de reemplazo, a lo largo de Z (gira en X)
+        if ModelLibrary.fromBundle[tool.model] == true {
+            armAxis = SIMD3(0, 0, 1)
+            armSign = tool.model == "machine_backhoe" ? 1 : -1
+        } else {
+            armAxis = SIMD3(1, 0, 0)
+            armSign = 1
+        }
+        // Alcance: dónde queda el balde (o la rueda) respecto de la máquina
+        let tip = machineWheel ?? machineStick?.childNode(withName: "bucket", recursively: true) ?? machineArm
+        if let tip = tip {
+            let q = tip.convertPosition(SCNVector3Zero, to: rig)
+            machineReach = max(2, simd_length(SIMD2<Float>(Float(q.x), Float(q.z))))
+        } else {
+            machineReach = 4
+        }
+        machineOff = tool.id == .bucketwheel ? 6.5 : 3.4
+        machineEnter = animated ? 16 : 0
+
+        if tool.id == .skidsteer {
+            // Entra manejando desde la vereda hasta el medio del lote
+            let start = SIMD3<Float>(Float(W) * 0.5, 0, Float(D) + 4.5)
+            skidPos = animated ? start : SIMD3(Float(W) * 0.5, -game.depthAt(x: Float(W) * 0.5, z: Float(D) * 0.7), Float(D) * 0.7)
+            skidYaw = .pi
+            skidTarget = animated ? SIMD3(Float(W) * 0.5, 0, Float(D) * 0.62) : nil
+            skidArm = 0.3
+            updateSkid(dt: 0.001, touching: false)
+        } else {
             machineS = perimeterLength * 0.5
             machineGoalS = machineS
             machineLook = SIMD3(Float(W) / 2, -2, Float(D) / 2)
             placeMachine(dt: 1)
-        } else {
-            let m = ModelLibrary.instance(tool.model, fit: .height(game.toolIndex == 1 ? 2.6 : 2.3))
-            toolModel = m
-            toolPivot.addChildNode(m)
-            if tool.model == "tool_pickaxe" {
-                m.simdPosition = SIMD3(0, 0, 0)
-                toolPivot.simdPosition = SIMD3(0, 0.7, 1.9)
-                toolPivot.simdEulerAngles = SIMD3(0.2, 0, 0)
-            } else {
-                let h: Float = game.toolIndex == 1 ? 2.6 : 2.3
-                m.simdPosition = SIMD3(0, -h, 0)
-                toolPivot.simdPosition = SIMD3(0, 1.6, 1.15)
-                toolPivot.simdEulerAngles = SIMD3(0.62, 0, 0)
-            }
-            if game.toolIndex == 1 { m.scale = SCNVector3(1.35, 1, 1.35) }
         }
-        fitDirty = true
+        if animated {
+            body.opacity = 0
+            body.runAction(.fadeIn(duration: 0.25))
+        }
+    }
+
+    private func buildDetonator(animated: Bool) {
+        let m = ModelLibrary.instance("detonator", fit: .height(1.7))
+        let wrap = SCNNode()
+        wrap.addChildNode(m)
+        wrap.simdPosition = SIMD3(-1.7, 0, Float(D) + 1.0)
+        wrap.eulerAngles.y = 0.5
+        world.addChildNode(wrap)
+        detonator = wrap
+        detonatorPlunger = m.childNode(withName: "plunger", recursively: true)
+        if animated {
+            wrap.scale = SCNVector3(0.01, 0.01, 0.01)
+            let pop = SCNAction.scale(to: 1, duration: 0.3)
+            pop.timingMode = .easeOut
+            wrap.runAction(pop)
+        }
     }
 
     /// Recorrido de la máquina por el borde del pozo: costado izquierdo, fondo y costado derecho.
     private var perimeterLength: Float { Float(D + 2) * 2 + Float(W + 8) }
 
     private func perimeterPoint(_ s: Float) -> (pos: SIMD3<Float>, inward: SIMD3<Float>) {
-        let off: Float = 3.4
+        let off = machineOff
         let left = Float(D + 2), back = Float(W + 8)
         if s < left {
             return (SIMD3(-off, 0, Float(D) - 1 - s), SIMD3(1, 0, 0))
@@ -805,25 +1036,32 @@ final class GameWorld: NSObject {
         }
     }
 
-    private func nearestPerimeterS(to p: SIMD3<Float>) -> Float {
+    /// El punto del borde desde donde el brazo (o la rueda) llega mejor al punto tocado.
+    private func bestPerimeterS(to p: SIMD3<Float>) -> Float {
         var best: Float = 0, bestD = Float.greatestFiniteMagnitude
         var s: Float = 0
+        let reach = machineReach
         while s <= perimeterLength {
             let q = perimeterPoint(s).pos
-            let d = simd_length_squared(SIMD2(q.x - p.x, q.z - p.z))
-            if d < bestD { bestD = d; best = s }
+            let d = simd_length(SIMD2(q.x - p.x, q.z - p.z))
+            // preferir llegar justo con el brazo, sin alejarse mucho de donde está
+            let cost = (d - reach) * (d - reach) + 0.02 * abs(s - machineS)
+            if cost < bestD { bestD = cost; best = s }
             s += 0.5
         }
         return best
     }
 
     private func placeMachine(dt: Float) {
-        guard let rig = machineRig else { return }
+        guard let rig = machineRig, toolID != .skidsteer else { return }
         let diff = machineGoalS - machineS
-        let step = min(abs(diff), 14 * dt)
+        let step = min(abs(diff), (toolID == .bucketwheel ? 9 : 14) * dt)
         machineS += diff > 0 ? step : -step
         let (pos, inward) = perimeterPoint(machineS)
-        rig.simdPosition = pos
+        if machineEnter > 0 {
+            machineEnter = max(0, machineEnter - dt * max(6, machineEnter * 4))
+        }
+        rig.simdPosition = pos - inward * machineEnter
         var toPoint = machineLook - pos
         toPoint.y = 0
         let dir = simd_length(toPoint) > 0.1 ? simd_normalize(toPoint) : inward
@@ -833,32 +1071,32 @@ final class GameWorld: NSObject {
         var dy = yaw - cur
         while dy > .pi { dy -= 2 * .pi }
         while dy < -.pi { dy += 2 * .pi }
-        rig.simdEulerAngles.y = cur + dy * min(1, dt * 8)
+        rig.simdEulerAngles.y = cur + dy * min(1, dt * (toolID == .bucketwheel ? 3 : 8))
     }
 
-    private func animateMachineDig(at p: SIMD3<Float>) {
+    private func animateMachineDig(at p: SIMD3<Float>, duration: Double) {
         guard let rig = machineRig, let body = machineBody else { return }
         machineLook = p
-        machineGoalS = nearestPerimeterS(to: p)
-        let dur = max(0.08, min(0.2, game.digInterval * 0.9))
+        machineGoalS = bestPerimeterS(to: p)
         if machineArm != nil {
             let horiz = simd_length(SIMD2(p.x - rig.simdPosition.x, p.z - rig.simdPosition.z))
-            armAmp = 0.3 + 0.35 * min(1, max(0, -p.y) / 6) + 0.1 * min(1, horiz / 10)
+            armAmp = 0.35 + 0.35 * min(1, max(0, -p.y) / 6) + 0.1 * min(1, horiz / 10)
             armStart = now
-            armDur = dur * 1.6
+            armDur = duration
         }
         // Todo el equipo "empuja" un poco hacia el punto
+        let dur = min(0.3, duration * 0.5)
         body.removeAction(forKey: "dig")
         let lunge = SCNAction.group([.moveBy(x: 0, y: 0, z: 0.35, duration: dur * 0.4),
                                      .rotateTo(x: 0.07, y: 0, z: 0, duration: dur * 0.4)])
         let back = SCNAction.group([.move(to: SCNVector3Zero, duration: dur * 0.6),
                                     .rotateTo(x: 0, y: 0, z: 0, duration: dur * 0.6)])
-        body.runAction(.sequence([lunge, back]), forKey: "dig")
+        body.runAction(.sequence([.wait(duration: duration * 0.35), lunge, back]), forKey: "dig")
     }
 
     /// Brazo y balde de la máquina: baja hacia el punto y vuelve (cuadro a cuadro).
     private func updateMachineArm() {
-        guard let arm = machineArm else { return }
+        guard let arm = machineArm, toolID != .skidsteer else { return }
         let t = Float((now - armStart) / armDur)
         var a: Float = 0
         if t < 0.45 {
@@ -875,18 +1113,374 @@ final class GameWorld: NSObject {
         }
     }
 
+    /// Rotopala: la rueda gira (rápido mientras cava) y la pluma baja hacia el pozo.
+    private func updateBucketWheel(dt: Float, touching: Bool) {
+        guard toolID == .bucketwheel else { return }
+        wheelAngle += (touching ? 2.4 : 0.35) * dt
+        if let w = machineWheel {
+            w.simdOrientation = simd_quatf(angle: -wheelAngle, axis: SIMD3(0, 0, 1)) * machineWheelRest
+        }
+        var goal: Float = 0.06
+        if touching, let p = wheelPoint {
+            goal = -min(0.32, max(0, -p.y) / 18) - 0.04
+        }
+        boomAngle += (goal - boomAngle) * min(1, dt * 3)
+        if let b = machineBoom {
+            b.simdOrientation = simd_quatf(angle: boomAngle, axis: SIMD3(0, 0, 1)) * machineBoomRest
+        }
+        // Vibración leve de todo el equipo mientras cava
+        if touching, let body = machineBody {
+            body.simdPosition = SIMD3(Float.random(in: -0.03...0.03), Float.random(in: 0...0.04), 0)
+        }
+    }
+
+    private func surfaceY(_ x: Float, _ z: Float) -> Float {
+        let inLot = x > 0 && x < Float(W) && z > 0 && z < Float(D)
+        return inLot ? -game.depthAt(x: x, z: z) : 0
+    }
+
+    /// Minicargadora: maneja hacia el dedo apoyada en el terreno y raspa con el balde.
+    private func updateSkid(dt: Float, touching: Bool) {
+        guard toolID == .skidsteer, let rig = machineRig else { return }
+        var moved: Float = 0
+        if let tgt = skidTarget {
+            var d = tgt - skidPos
+            d.y = 0
+            let dist = simd_length(d)
+            if dist > 0.3 {
+                let dir = d / dist
+                let want = atan2(dir.x, dir.z)
+                var dy = want - skidYaw
+                while dy > .pi { dy -= 2 * .pi }
+                while dy < -.pi { dy += 2 * .pi }
+                skidYaw += dy * min(1, dt * 7)
+                let speed = Float(8 * game.tool.interval / max(0.01, game.toolInterval)) * (abs(dy) > 1.2 ? 0.35 : 1)
+                let step = min(dist, speed * dt)
+                skidPos += SIMD3(sin(skidYaw), 0, cos(skidYaw)) * step
+                moved = step
+            } else if !touching {
+                skidTarget = nil
+            }
+        }
+        skidPos.x = min(max(skidPos.x, -4), Float(W) + 4)
+        skidPos.z = min(max(skidPos.z, -4), Float(D) + 6)
+        let fwd = SIMD3<Float>(sin(skidYaw), 0, cos(skidYaw))
+        let y = surfaceY(skidPos.x, skidPos.z)
+        skidPos.y += (y - skidPos.y) * min(1, dt * 12)
+        let ahead = surfaceY(skidPos.x + fwd.x * 1.3, skidPos.z + fwd.z * 1.3)
+        let behind = surfaceY(skidPos.x - fwd.x * 1.3, skidPos.z - fwd.z * 1.3)
+        let pitch = max(-0.6, min(0.6, atan2(behind - ahead, 2.6)))
+        rig.simdPosition = skidPos
+        rig.simdOrientation = simd_quatf(angle: skidYaw, axis: Self.up) * simd_quatf(angle: pitch, axis: SIMD3(1, 0, 0))
+        if moved > 0 {
+            let r = 0.38 * machineScale
+            for w in machineWheels {
+                w.simdLocalRotate(by: simd_quatf(angle: -moved / r, axis: SIMD3(0, 0, 1)))
+            }
+        }
+        // Brazos: el balde baja mientras raspa
+        let armGoal: Float = touching ? -0.1 : 0.3
+        skidArm += (armGoal - skidArm) * min(1, dt * 6)
+        if let arm = machineArm {
+            arm.simdOrientation = simd_quatf(angle: skidArm, axis: SIMD3(0, 0, 1)) * machineArmRest
+        }
+        guard touching else { return }
+        skidTravel += moved
+        if skidTravel >= 0.45 {
+            skidTravel = 0
+            sweepDig(fwd: fwd, factor: 1)
+        } else if moved < 0.001, now - lastDig > max(0.25, game.toolInterval * 4) {
+            sweepDig(fwd: fwd, factor: 0.5)
+        }
+    }
+
+    /// Franja ancha y poco profunda delante del balde de la minicargadora.
+    private func sweepDig(fwd: SIMD3<Float>, factor: Float) {
+        lastDig = now
+        let right = SIMD3<Float>(fwd.z, 0, -fwd.x)
+        let r = game.toolRadius
+        let front = skidPos + fwd * (1.4 * machineScale)
+        var first = true
+        for k in [-1, 0, 1] {
+            let q = front + right * (Float(k) * r * 0.95)
+            guard q.x > 0, q.x < Float(W), q.z > 0, q.z < Float(D) else { continue }
+            let p = SIMD3(q.x, -game.depthAt(x: q.x, z: q.z), q.z)
+            performDig(at: p, normal: Self.up, radius: r, depth: game.toolDepth * factor,
+                       clods: first ? 2 : 1, haptic: first, ring: first)
+            first = false
+        }
+    }
+
     private func animateHandTool() {
         guard toolModel != nil else { return }
-        let dur = max(0.09, min(0.2, game.digInterval * 0.95))
+        let dur = max(0.09, min(0.26, game.toolInterval * 0.95))
         toolPivot.removeAction(forKey: "swing")
-        let isPick = game.tool.model == "tool_pickaxe"
-        let raised: CGFloat = isPick ? 0.25 : -0.15
-        let strike: CGFloat = isPick ? -1.85 : 0.62
-        let a = SCNAction.rotateTo(x: raised, y: 0, z: 0, duration: dur * 0.35)
-        a.timingMode = .easeOut
-        let b = SCNAction.rotateTo(x: strike, y: 0, z: 0, duration: dur * 0.65)
-        b.timingMode = .easeIn
-        toolPivot.runAction(.sequence([a, b]), forKey: "swing")
+        switch toolID {
+        case .hand:
+            let a = SCNAction.group([.rotateTo(x: -0.3, y: 0, z: 0, duration: dur * 0.4),
+                                     .move(to: SCNVector3(0, 0.35, 0.35), duration: dur * 0.4)])
+            let b = SCNAction.group([.rotateTo(x: -0.62, y: 0, z: 0, duration: dur * 0.6),
+                                     .move(to: SCNVector3(0, 0.1, -0.1), duration: dur * 0.6)])
+            a.timingMode = .easeOut
+            b.timingMode = .easeIn
+            toolPivot.runAction(.sequence([a, b]), forKey: "swing")
+        case .pickaxe:
+            let a = SCNAction.rotateTo(x: 0.45, y: 0, z: 0, duration: dur * 0.45)
+            a.timingMode = .easeOut
+            let b = SCNAction.rotateTo(x: -1.85, y: 0, z: 0, duration: dur * 0.55)
+            b.timingMode = .easeIn
+            toolPivot.runAction(.sequence([a, b]), forKey: "swing")
+        case .jackhammer:
+            break
+        default:
+            let a = SCNAction.rotateTo(x: -0.15, y: 0, z: 0, duration: dur * 0.35)
+            a.timingMode = .easeOut
+            let b = SCNAction.rotateTo(x: 0.62, y: 0, z: 0, duration: dur * 0.65)
+            b.timingMode = .easeIn
+            toolPivot.runAction(.sequence([a, b]), forKey: "swing")
+        }
+    }
+
+    /// Martillo neumático: el cincel golpetea y todo el equipo tiembla.
+    private func updateJackhammer(active: Bool) {
+        guard toolID == .jackhammer, let model = toolModel else { return }
+        if active {
+            let phase = sin(Float(now) * 95)
+            if let bit = toolBit {
+                bit.position = SCNVector3(toolBitRest.x, toolBitRest.y + (phase > 0 ? -0.035 : 0), toolBitRest.z)
+            }
+            model.simdPosition = SIMD3(Float.random(in: -0.035...0.035), phase > 0 ? 0.05 : 0,
+                                       Float.random(in: -0.035...0.035))
+        } else {
+            toolBit?.position = toolBitRest
+            model.simdPosition = .zero
+        }
+    }
+
+    // MARK: Dinamita
+
+    private func clearCharges() {
+        chargeNodes.forEach { $0.removeFromParentNode() }
+        chargeNodes = []
+        if game.placedCharges != 0 { game.placedCharges = 0 }
+    }
+
+    private func placeCharge(screen p: CGPoint) {
+        guard !detonating, let terrain = terrain else { return }
+        let (o, d) = ray(at: p)
+        guard let hit = terrain.raycast(origin: o, direction: d) else { return }
+        placeCharge(at: hit.point, normal: hit.normal)
+    }
+
+    private func placeCharge(at point: SIMD3<Float>, normal: SIMD3<Float>) {
+        let limit = min(game.chargesPerBlast, game.charges)
+        let msgAt = screen(point + SIMD3(0, 2.5, 0))
+        if game.charges <= chargeNodes.count {
+            overlay.floatText(game.charges == 0 ? "Sin cartuchos: comprá en la tienda" : "No quedan más cartuchos",
+                              at: msgAt, color: Palette.cream, size: 18, rise: 30)
+            Haptics.error()
+            return
+        }
+        if chargeNodes.count >= limit {
+            overlay.floatText("¡Máximo \(limit)! Apretá DETONAR", at: msgAt, color: Palette.cream, size: 18, rise: 30)
+            Haptics.error()
+            return
+        }
+        let bundle = game.level(Catalog.index(of: .dynamite), .blast) >= 3
+        let m = ModelLibrary.instance(bundle ? "dynamite_bundle" : "dynamite", fit: .height(1.6))
+        let wrap = SCNNode()
+        wrap.addChildNode(m)
+        let lean = simd_normalize(Self.up * 2.5 + normal)
+        wrap.simdOrientation = simd_quatf(from: Self.up, to: lean) * simd_quatf(angle: Float.random(in: 0...6.28), axis: Self.up)
+        let rest = point - SIMD3(0, 0.35, 0)
+        wrap.simdPosition = rest + SIMD3(0, 2.2, 0)
+        // Chispa de la mecha
+        if sparkImage == nil { sparkImage = Art.softCircle(48, color: UIColor(hex: 0xFFB347)) }
+        let sp = SCNPlane(width: 0.7, height: 0.7)
+        let sm = SCNMaterial()
+        sm.lightingModel = .constant
+        sm.diffuse.contents = sparkImage
+        sm.blendMode = .add
+        sm.writesToDepthBuffer = false
+        sp.materials = [sm]
+        let spark = SCNNode(geometry: sp)
+        spark.position = SCNVector3(0, 1.65, 0)
+        spark.constraints = [SCNBillboardConstraint()]
+        spark.castsShadow = false
+        spark.runAction(.repeatForever(.sequence([.scale(to: 1.5, duration: 0.09), .scale(to: 0.7, duration: 0.11)])))
+        wrap.addChildNode(spark)
+        world.addChildNode(wrap)
+        let drop = SCNAction.move(to: SCNVector3(rest), duration: 0.22)
+        drop.timingMode = .easeIn
+        wrap.runAction(.sequence([drop, .moveBy(x: 0, y: 0.15, z: 0, duration: 0.06), .moveBy(x: 0, y: -0.15, z: 0, duration: 0.08)]))
+        chargeNodes.append(wrap)
+        game.placedCharges = chargeNodes.count
+        Haptics.hit(0.5)
+        burst(dustSystems[CellKind.tierra.rawValue], at: point + SIMD3(0, 0.2, 0))
+        overlay.hideHint()
+    }
+
+    /// Botón ¡DETONAR!: explotan todos los cartuchos puestos, uno atrás del otro.
+    func detonate() {
+        guard toolID == .dynamite, !detonating, !chargeNodes.isEmpty else { return }
+        detonating = true
+        let list = chargeNodes
+        chargeNodes = []
+        game.charges = max(0, game.charges - list.count)
+        game.placedCharges = 0
+        let power = DigPower(force: game.toolForce, tosca: game.tool.toscaMult, piedra: game.tool.piedraMult)
+        let radius = game.toolRadius, depth = game.toolDepth
+        if let pl = detonatorPlunger {
+            pl.removeAllActions()
+            let down = SCNAction.moveBy(x: 0, y: -0.14, z: 0, duration: 0.1)
+            down.timingMode = .easeIn
+            pl.runAction(.sequence([down, .wait(duration: 0.8), .moveBy(x: 0, y: 0.14, z: 0, duration: 0.35)]))
+        }
+        Haptics.hit(0.9)
+        for (k, n) in list.enumerated() {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2 + 0.17 * Double(k)) { [weak self] in
+                self?.explode(n, radius: radius, depth: depth, power: power)
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 + 0.17 * Double(list.count)) { [weak self] in
+            self?.detonating = false
+            self?.game.save()
+        }
+    }
+
+    private func explode(_ node: SCNNode, radius R: Float, depth: Float, power: DigPower) {
+        guard let terrain = terrain else { return }
+        let p = node.simdPosition + SIMD3(0, 0.35, 0)
+        node.removeFromParentNode()
+        let res = terrain.dig(at: p, radius: R, amount: depth, power: power)
+        if res.total > 0.004 {
+            game.addVolume(res.total, value: res.value)
+            registerCombo(res.total, at: p)
+            game.updateProgress()
+            checkTreasures(near: p, radius: R + 0.5)
+        }
+        // Destello: luz fuerte, bola de fuego, polvo, chispas y terrones volando
+        blastLight.simdPosition = p + SIMD3(0, 2.5, 0)
+        let dur: CGFloat = 0.45
+        blastLight.removeAllActions()
+        blastLight.runAction(.customAction(duration: Double(dur)) { n, t in
+            n.light?.intensity = 9000 * max(0, 1 - t / dur)
+        })
+        if fireMaterial == nil {
+            let fm = SCNMaterial()
+            fm.lightingModel = .constant
+            fm.diffuse.contents = UIColor(hex: 0xFFC24A)
+            fm.blendMode = .add
+            fm.writesToDepthBuffer = false
+            fireMaterial = fm
+        }
+        let ball = SCNSphere(radius: 1)
+        ball.segmentCount = 16
+        ball.materials = [fireMaterial!]
+        let fire = SCNNode(geometry: ball)
+        fire.castsShadow = false
+        fire.simdPosition = p + SIMD3(0, 0.8, 0)
+        fire.scale = SCNVector3(0.3, 0.3, 0.3)
+        let s = CGFloat(R * 0.85)
+        let grow = SCNAction.scale(to: s, duration: 0.14)
+        grow.timingMode = .easeOut
+        fire.runAction(.sequence([grow, .group([.scale(to: s * 1.3, duration: 0.3), .fadeOut(duration: 0.3)])]))
+        fxRoot.addChildNode(fire)
+        liveProps.append((fire, now + 0.6))
+        let big = dustSystems[res.total > 0.004 ? res.mainKind.rawValue : 0].copy() as? SCNParticleSystem
+        if let b = big {
+            b.particleSize = 1.1
+            b.particleSizeVariation = 0.5
+            b.birthRate = 900
+            b.particleVelocity = 9
+            b.particleVelocityVariation = 5
+            b.particleLifeSpan = 1.2
+            b.emitterShape = SCNSphere(radius: CGFloat(R * 0.5))
+            let n = emitters[emitterIndex]
+            emitterIndex = (emitterIndex + 1) % emitters.count
+            n.removeAllParticleSystems()
+            n.simdPosition = p + SIMD3(0, 0.5, 0)
+            n.addParticleSystem(b)
+        }
+        burst(sparkSystem, at: p + SIMD3(0, 0.6, 0))
+        let kind = res.total > 0.004 ? res.mainKind : .tierra
+        for _ in 0..<12 {
+            let a = Float.random(in: 0...(2 * .pi))
+            let out = SIMD3(cos(a), 0, sin(a)) * Float.random(in: 3...8) + SIMD3(0, Float.random(in: 9...15), 0)
+            let k: CellKind = Float.random(in: 0...1) < 0.6 ? kind : game.layer(x: p.x, z: p.z, depth: max(0, -p.y))
+            spawnClod(at: p + SIMD3(cos(a) * 0.6, 0.6, sin(a) * 0.6), kind: k, velocity: out)
+        }
+        shake(1.0)
+        Haptics.heavy(1)
+        overlay.flash()
+        if game.isFull { showFullHint() }
+    }
+
+    /// Para el modo demo: pone cartuchos en puntos fijos del lote.
+    private func demoPlaceCharges() {
+        let spots: [(Float, Float)] = [(0.3, 0.32), (0.52, 0.26), (0.72, 0.38), (0.4, 0.55), (0.64, 0.6)]
+        for (u, v) in spots {
+            let x = Float(W) * u, z = Float(D) * v
+            placeCharge(at: SIMD3(x, -game.depthAt(x: x, z: z), z), normal: Self.up)
+        }
+    }
+
+    // MARK: Obreros que festejan
+
+    private static func loadClip(_ file: String) -> [String: SCNAnimation] {
+        guard let url = Bundle.main.url(forResource: file, withExtension: "usdz")
+                ?? Bundle.main.url(forResource: file, withExtension: "usdz", subdirectory: "Models"),
+              let src = try? SCNScene(url: url, options: [.checkConsistency: false]) else { return [:] }
+        var out: [String: SCNAnimation] = [:]
+        src.rootNode.enumerateHierarchy { n, _ in
+            if let name = n.name, let key = n.animationKeys.first, let p = n.animationPlayer(forKey: key) {
+                out[name] = p.animation
+            }
+        }
+        return out
+    }
+
+    private func cheerWorkers() {
+        let clip = cheerClip
+        guard !clip.isEmpty else {
+            // Sin el clip: un saltito
+            for w in workerNodes {
+                w.root.runAction(.sequence([.moveBy(x: 0, y: 0.6, z: 0, duration: 0.15), .moveBy(x: 0, y: -0.6, z: 0, duration: 0.2)]))
+            }
+            return
+        }
+        for w in workerNodes where w.animated {
+            guard w.model.action(forKey: "cheering") == nil else { continue }
+            let tool = w.model.childNode(withName: "held_tool", recursively: true)
+            tool?.isHidden = true
+            w.model.enumerateHierarchy { n, _ in
+                guard let name = n.name, let anim = clip[name]?.copy() as? SCNAnimation else { return }
+                for key in n.animationKeys where key != "cheer" {
+                    n.animationPlayer(forKey: key)?.paused = true
+                }
+                anim.repeatCount = 1
+                anim.blendInDuration = 0.15
+                anim.blendOutDuration = 0.2
+                anim.isRemovedOnCompletion = false
+                let player = SCNAnimationPlayer(animation: anim)
+                n.removeAnimation(forKey: "cheer")
+                n.addAnimationPlayer(player, forKey: "cheer")
+                player.play()
+            }
+            let model = w.model
+            model.runAction(.sequence([.wait(duration: 1.9), .run { m in
+                DispatchQueue.main.async {
+                    m.enumerateHierarchy { n, _ in
+                        guard n.animationKeys.contains("cheer") else { return }
+                        n.removeAnimation(forKey: "cheer", blendOutDuration: 0.2)
+                        for key in n.animationKeys where key != "cheer" {
+                            n.animationPlayer(forKey: key)?.paused = false
+                        }
+                    }
+                    tool?.isHidden = false
+                }
+            }]), forKey: "cheering")
+        }
     }
 
     // MARK: Obreros
@@ -944,7 +1538,8 @@ final class GameWorld: NSObject {
                                                                     .rotateTo(x: 0, y: 0, z: -0.03, duration: 0.9)]))]))
             }
             world.addChildNode(root)
-            workerNodes.append(WorkerRig(root: root, body: body, anchor: anchor, inward: inward, animated: animated))
+            workerNodes.append(WorkerRig(root: root, body: body, anchor: anchor, inward: inward, animated: animated,
+                                         model: model))
         }
     }
 
@@ -1258,8 +1853,16 @@ final class GameWorld: NSObject {
             sellLoad()
             return
         }
+        switch toolID {
+        case .dynamite:
+            placeCharge(screen: p)
+            return
+        case .backhoe, .excavator:
+            queuedTap = p          // un toque = un mordisco (apenas termine la espera)
+        default:
+            lastDig = 0
+        }
         touchPoint = p
-        lastDig = 0
     }
 
     func touchMoved(_ p: CGPoint) {
@@ -1303,18 +1906,70 @@ final class GameWorld: NSObject {
         }
         refreshTool()
         refreshWorkers()
+        runDemo(t, size)
 
-        // Toque simulado para las capturas del modo demo
-        if demoTouch, t - startTime > 1.2, size.width > 10 {
-            let k = t - startTime
-            let px = size.width * CGFloat(0.5 + 0.18 * sin(k * 1.7))
-            let py = hudTop + (hudBottom - hudTop) * CGFloat(0.42 + 0.05 * cos(k * 2.3))
-            touchPoint = CGPoint(x: px, y: py)
-        }
-
-        if let p = touchPoint, t - lastDig >= game.digInterval {
-            lastDig = t
-            digAt(screen: p)
+        let touching = touchPoint != nil
+        switch toolID {
+        case .hand, .shovel, .pickaxe:
+            if let p = touchPoint, t - lastDig >= game.toolInterval {
+                lastDig = t
+                brushDig(screen: p)
+            }
+        case .jackhammer:
+            if let p = touchPoint {
+                drillTick(screen: p, dt: dt)
+            } else {
+                drillPoint = nil
+            }
+            updateJackhammer(active: touching && drillPoint != nil)
+        case .skidsteer:
+            if let p = touchPoint, let hit = hitAt(screen: p) { skidTarget = hit.point }
+            updateSkid(dt: dt, touching: touching)
+        case .backhoe, .excavator:
+            if pendingBite == nil, t - lastDig >= game.toolInterval, let p = touchPoint ?? queuedTap {
+                queuedTap = nil
+                if let hit = hitAt(screen: p) { startBite(hit) }
+            }
+            if let b = pendingBite, t >= b.time {
+                pendingBite = nil
+                if performDig(at: b.point, normal: b.normal, radius: game.toolRadius, depth: game.toolDepth,
+                              clods: 6, haptic: false) != nil {
+                    Haptics.hit(0.8)
+                    shake(toolID == .excavator ? 0.3 : 0.2)
+                }
+            }
+        case .bucketwheel:
+            if let p = touchPoint, let hit = hitAt(screen: p) {
+                if var w = wheelPoint {
+                    var d = hit.point - w
+                    d.y = 0
+                    let len = simd_length(d)
+                    let step = min(len, 7 * dt)
+                    if len > 0.001 { w += d / len * step }
+                    w.y = -game.depthAt(x: w.x, z: w.z)
+                    wheelPoint = w
+                } else {
+                    wheelPoint = hit.point
+                }
+                if let w = wheelPoint {
+                    machineLook = w
+                    machineGoalS = bestPerimeterS(to: w)
+                    cursorRing.simdPosition = w + SIMD3(0, 0.06, 0)
+                    if t - lastDig >= game.toolInterval {
+                        lastDig = t
+                        let buzz = t - lastBuzz > 0.12
+                        if buzz { lastBuzz = t }
+                        performDig(at: w, normal: Self.up, radius: game.toolRadius, depth: game.toolDepth,
+                                   clods: buzz ? 3 : 0, haptic: buzz, dust: buzz)
+                        shake(0.05)
+                    }
+                }
+            } else if !touching {
+                wheelPoint = nil
+            }
+            updateBucketWheel(dt: dt, touching: touching && wheelPoint != nil)
+        case .dynamite:
+            break
         }
         if touchPoint == nil {
             cursorRing.opacity = max(0, cursorRing.opacity - CGFloat(dt * 5))
@@ -1340,10 +1995,56 @@ final class GameWorld: NSObject {
         }
         // Ayuda inicial
         if !everTouched && game.progress < 0.02 && t - startTime > 1.5 && game.offlineEarnings == 0
-            && game.demoMode != "partida" && !game.showObraComplete {
+            && (game.demoMode == nil || game.demoMode == "inicio") && !game.showObraComplete && !game.askDifficulty {
             // Abajo del lote, sobre el borde de adelante (sin tapar la tierra)
             let spot = screen(SIMD3(Float(W) * 0.5, 0, Float(D) * 0.6))
             overlay.showHint(at: CGPoint(x: size.width / 2, y: spot.y))
+        }
+    }
+
+    /// Modo demo: toques simulados para las capturas.
+    private func runDemo(_ t: CFTimeInterval, _ size: CGSize) {
+        guard let demo = game.demoMode, size.width > 10 else { return }
+        let k = t - startTime
+        let span = hudBottom - hudTop
+        if demoTouch, k > 1.2 {
+            var px = size.width * CGFloat(0.5 + 0.18 * sin(k * 1.7))
+            var py = hudTop + span * CGFloat(0.42 + 0.05 * cos(k * 2.3))
+            if demo == "herramientas" {
+                px = size.width * CGFloat(0.52 + 0.03 * sin(k * 0.8))
+                py = hudTop + span * 0.46
+            } else if demo == "rotopala" {
+                px = size.width * CGFloat(0.5 + 0.22 * sin(k * 0.9))
+                py = hudTop + span * CGFloat(0.42 + 0.06 * cos(k * 0.7))
+            }
+            touchPoint = CGPoint(x: px, y: py)
+        }
+        switch demo {
+        case "retro":
+            if k > 1.2, t >= demoNext {
+                demoNext = t + 1.3
+                demoStep += 1
+                let u: [CGFloat] = [0.42, 0.62, 0.5, 0.33]
+                let v: [CGFloat] = [0.45, 0.38, 0.56, 0.5]
+                queuedTap = CGPoint(x: size.width * u[demoStep % 4], y: hudTop + span * v[demoStep % 4])
+            }
+        case "dinamita":
+            if k > 1.5, demoStep == 0 {
+                demoStep = 1
+                demoPlaceCharges()
+            }
+        case "explosion":
+            if k > 1.5, t >= demoNext, !detonating {
+                if chargeNodes.isEmpty {
+                    demoPlaceCharges()
+                    demoNext = t + 0.9
+                } else {
+                    detonate()
+                    demoNext = t + 1.5
+                }
+            }
+        default:
+            break
         }
     }
 
@@ -1361,7 +2062,11 @@ final class GameWorld: NSObject {
             truckPark + SIMD3(-3.8, 0, 1.6), truckPark + SIMD3(3.8, 0, 1.6),
             truckPark + SIMD3(0, 3.2, 0),
         ]
-        if machineRig != nil { pts.append(SIMD3(Wf / 2, 4.5, -3.5)) }
+        if toolID == .bucketwheel {
+            pts.append(SIMD3(Wf / 2, 7.5, -6))
+        } else if machineRig != nil, toolID != .skidsteer {
+            pts.append(SIMD3(Wf / 2, 4.5, -3.5))
+        }
         return pts
     }
 
@@ -1450,81 +2155,153 @@ final class GameWorld: NSObject {
 
     // MARK: Excavar
 
-    private func digAt(screen p: CGPoint) {
-        guard let terrain = terrain else { return }
+    /// Rayo desde la pantalla al terreno; acomoda el aro de alcance.
+    private func hitAt(screen p: CGPoint) -> TerrainHit? {
+        guard let terrain = terrain else { return nil }
         let (o, d) = ray(at: p)
         guard let hit = terrain.raycast(origin: o, direction: d) else {
             cursorRing.opacity = max(0, cursorRing.opacity - 0.2)
-            return
+            return nil
         }
         lastHit = hit
-        // Indicador y herramienta
+        if let torus = cursorRing.geometry as? SCNTorus, abs(Float(torus.ringRadius) - game.toolRadius) > 0.01 {
+            torus.ringRadius = CGFloat(game.toolRadius)
+        }
         cursorRing.simdPosition = hit.point + hit.normal * 0.06
-        let up = SIMD3<Float>(0, 1, 0)
         let n = hit.normal
-        if abs(simd_dot(n, up)) > 0.99 {
-            cursorRing.simdOrientation = simd_quatf(angle: 0, axis: up)
+        if abs(simd_dot(n, Self.up)) > 0.99 {
+            cursorRing.simdOrientation = simd_quatf(angle: 0, axis: Self.up)
         } else {
-            cursorRing.simdOrientation = simd_quatf(from: up, to: n)
+            cursorRing.simdOrientation = simd_quatf(from: Self.up, to: n)
         }
         cursorRing.opacity = 0.55
-        if machineRig == nil {
-            toolRig.simdPosition = hit.point
-            toolRig.simdEulerAngles = SIMD3(0, curYaw, 0)
-            toolRig.opacity = 1
-            animateHandTool()
+        return hit
+    }
+
+    /// Mano, pala y pico: un golpe donde está el dedo.
+    private func brushDig(screen p: CGPoint) {
+        guard let hit = hitAt(screen: p) else { return }
+        toolRig.simdPosition = hit.point
+        toolRig.simdEulerAngles = SIMD3(0, curYaw, 0)
+        toolRig.opacity = 1
+        animateHandTool()
+        let clods = toolID == .hand ? 1 : 4
+        let res = performDig(at: hit.point, normal: hit.normal, radius: game.toolRadius, depth: game.toolDepth,
+                             clods: clods, haptic: toolID != .pickaxe)
+        if toolID == .pickaxe, res != nil {
+            shake(0.07)
+            Haptics.hit(0.8)
+        }
+    }
+
+    /// Martillo neumático: perfora donde se mantiene el dedo (si lo movés, lo sigue despacio).
+    private func drillTick(screen p: CGPoint, dt: Float) {
+        guard let hit = hitAt(screen: p) else { return }
+        if var d = drillPoint {
+            let k = min(1, dt * 2.5)
+            d.x += (hit.point.x - d.x) * k
+            d.z += (hit.point.z - d.z) * k
+            d.y = -game.depthAt(x: d.x, z: d.z)
+            drillPoint = d
         } else {
-            animateMachineDig(at: hit.point)
+            drillPoint = hit.point
+        }
+        guard let d = drillPoint else { return }
+        toolRig.simdPosition = d
+        toolRig.simdEulerAngles = SIMD3(0, curYaw, 0)
+        toolRig.opacity = 1
+        cursorRing.simdPosition = d + SIMD3(0, 0.06, 0)
+        cursorRing.simdOrientation = simd_quatf(angle: 0, axis: Self.up)
+        if now - lastBuzz > 0.06 {
+            lastBuzz = now
+            Haptics.buzz(game.isFull ? 0.25 : 0.6)
+            shake(0.035)
+        }
+        if now - lastDig >= game.toolInterval {
+            lastDig = now
+            let fx = Float.random(in: 0...1)
+            performDig(at: d, normal: Self.up, radius: game.toolRadius, depth: game.toolDepth,
+                       clods: fx < 0.2 ? 1 : 0, haptic: false, dust: fx < 0.35)
+        }
+    }
+
+    /// Retro y excavadora: el brazo va al punto y el mordisco se saca cuando el balde llega abajo.
+    private func startBite(_ hit: TerrainHit) {
+        let dur = min(0.9, max(0.35, game.toolInterval * (toolID == .backhoe ? 1.0 : 1.15)))
+        lastDig = now
+        animateMachineDig(at: hit.point, duration: dur)
+        pendingBite = (hit.point, hit.normal, now + dur * 0.45)
+    }
+
+    /// Saca tierra con la herramienta elegida y hace los efectos (polvo, terrones, combo, tesoros).
+    @discardableResult
+    private func performDig(at point: SIMD3<Float>, normal: SIMD3<Float>, radius: Float, depth: Float,
+                            clods maxClods: Int, haptic: Bool, ring: Bool = false, dust: Bool = true) -> DigResult? {
+        guard let terrain = terrain else { return nil }
+        if ring {
+            cursorRing.simdPosition = point + SIMD3(0, 0.06, 0)
+            cursorRing.simdOrientation = simd_quatf(angle: 0, axis: Self.up)
+            cursorRing.opacity = 0.55
         }
         if game.isFull {
             showFullHint()
-            return
+            return nil
         }
-
         let tool = game.tool
-        let amount = 0.42 + 0.06 * Float(game.toolIndex)
-        let res = terrain.dig(at: hit.point, radius: tool.radius, amount: amount, power: tool.power)
-        let fxPoint = hit.point + hit.normal * 0.25
+        let power = DigPower(force: game.toolForce, tosca: tool.toscaMult, piedra: tool.piedraMult)
+        let res = terrain.dig(at: point, radius: radius, amount: depth, power: power)
+        let fxPoint = point + normal * 0.25
         if res.total > 0.004 {
             game.addVolume(res.total, value: res.value)
-            Haptics.tap()
+            if haptic { Haptics.tap() }
             let main = res.mainKind
-            burst(dustSystems[main.rawValue], at: fxPoint)
+            if dust { burst(dustSystems[main.rawValue], at: fxPoint) }
             // Terrones redondeados que saltan del pozo
-            let rocks = min(4, 1 + Int(res.total * 2.2))
-            for _ in 0..<rocks {
+            let rocks = min(maxClods, 1 + Int(res.total * 2.2))
+            for _ in 0..<max(0, rocks) {
                 let a = Float.random(in: 0...(2 * .pi))
-                let rr = Float.random(in: 0...(tool.radius * 0.5))
-                let at = hit.point + SIMD3(cos(a) * rr, 0.25, sin(a) * rr) + hit.normal * 0.2
-                let out = hit.normal * 2.5 + SIMD3(Float.random(in: -2.2...2.2), Float.random(in: 4.5...7.5),
-                                                   Float.random(in: -2.2...2.2))
+                let rr = Float.random(in: 0...(radius * 0.5))
+                let at = point + SIMD3(cos(a) * rr, 0.25, sin(a) * rr) + normal * 0.2
+                let out = normal * 2.5 + SIMD3(Float.random(in: -2.2...2.2), Float.random(in: 4.5...7.5),
+                                               Float.random(in: -2.2...2.2))
                 let kind = Float.random(in: 0...1) < 0.7 ? main
                     : game.layer(x: at.x, z: at.z, depth: max(0, -at.y))
                 spawnClod(at: at, kind: kind, velocity: out)
             }
-            if res.stone {
+            if res.stone, haptic {
                 shake(0.1)
                 burst(sparkSystem, at: fxPoint)
                 Haptics.hit(0.6)
             }
-            registerCombo(res.total, at: hit.point)
+            registerCombo(res.total, at: point)
             game.updateProgress()
-            checkTreasures(near: hit.point, radius: tool.radius + 0.6)
+            checkTreasures(near: point, radius: radius + 0.6)
         } else if res.hard {
-            Haptics.hit(res.stone ? 0.8 : 0.5)
-            if res.stone {
-                burst(sparkSystem, at: fxPoint)
-                shake(0.08)
-            } else {
-                burst(dustSystems[CellKind.tosca.rawValue], at: fxPoint)
+            if haptic { Haptics.hit(res.stone ? 0.8 : 0.5) }
+            if dust {
+                if res.stone {
+                    burst(sparkSystem, at: fxPoint)
+                } else {
+                    burst(dustSystems[CellKind.tosca.rawValue], at: fxPoint)
+                }
             }
             if now - lastHardHint > 2.5 {
                 lastHardHint = now
-                overlay.floatText("¡Muy duro! Mejorá la herramienta", at: screen(hit.point + SIMD3(0, 2, 0)),
+                overlay.floatText(hardHint(stone: res.stone), at: screen(point + SIMD3(0, 2, 0)),
                                   color: Palette.cream, size: 17, rise: 30)
             }
         }
         if game.isFull { showFullHint() }
+        return res
+    }
+
+    private func hardHint(stone: Bool) -> String {
+        if stone {
+            if toolID != .jackhammer && game.unlocked > Catalog.index(of: .jackhammer) { return "¡Piedra! Probá el martillo" }
+            return "¡Piedra! Mejorá la fuerza"
+        }
+        if toolID != .pickaxe && game.unlocked > Catalog.index(of: .pickaxe) { return "¡Tosca dura! Probá el pico" }
+        return "¡Muy duro! Mejorá la fuerza"
     }
 
     private func registerCombo(_ volume: Double, at p: SIMD3<Float>) {
@@ -1571,7 +2348,7 @@ final class GameWorld: NSObject {
                     }
                 }
                 guard let c = pick else { continue }
-                let res = terrain.dig(at: c, radius: 0.95, amount: 0.3, power: 2 + game.toolIndex / 2)
+                let res = terrain.dig(at: c, radius: 0.95, amount: 0.3, power: DigPower(force: 1.5 + 0.6 * Float(game.unlocked)))
                 guard res.total > 0 else { continue }
                 raw += res.value
                 lastPos = c
@@ -1617,12 +2394,13 @@ final class GameWorld: NSObject {
         let amount = game.sell()
         Haptics.success()
         tripFill = max(fill, 0.15)
+        dumpFill = max(fill, 0.15)
+        dumpDusted = false
         game.truckAway = true
-        truckPhase = 1
+        truckPhase = 4
         truckPhaseTime = now
         truckRig.runAction(.sequence([.moveBy(x: 0, y: 0.15, z: 0, duration: 0.06),
                                       .moveBy(x: 0, y: -0.15, z: 0, duration: 0.08)]))
-        burst(dustSystems[0], at: truckRig.simdPosition + SIMD3(-3.5, 0.4, 0))
         overlay.floatText("+" + Fmt.money(amount), at: truckScreen, color: Palette.gold, size: 34, rise: 60)
         overlay.flyCoins(from: truckScreen, to: coinTarget, count: min(12, 5 + game.capacity / 300)) { [weak self] in
             self?.game.coinPulse += 1

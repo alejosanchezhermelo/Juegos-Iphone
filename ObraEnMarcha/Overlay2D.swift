@@ -102,6 +102,19 @@ final class OverlayScene: SKScene {
         }
     }
 
+    // MARK: Destello (explosiones)
+
+    func flash() {
+        let n = SKSpriteNode(color: UIColor(hex: 0xFFF3D6), size: size)
+        n.anchorPoint = .zero
+        n.position = .zero
+        n.zPosition = 5
+        n.alpha = 0.55
+        n.blendMode = .add
+        addChild(n)
+        n.run(.sequence([.fadeOut(withDuration: 0.28), .removeFromParent()]))
+    }
+
     // MARK: Combo
 
     func showCombo(level: Int, at screen: CGPoint) {

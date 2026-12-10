@@ -143,6 +143,13 @@ struct DigResult {
     }
 }
 
+/// Fuerza de un golpe: la tierra pide 1, la tosca 3 y la piedra 7 (por la dureza de la dificultad).
+struct DigPower {
+    var force: Float
+    var tosca: Float = 1
+    var piedra: Float = 1
+}
+
 final class HeightTerrain {
     static let chunkCells = 24
     static let maxStep: Float = 0.55     // desnivel máximo entre vértices vecinos (talud)
@@ -409,7 +416,7 @@ final class HeightTerrain {
     // MARK: Cavar
 
     /// Pincel con caída suave. `amount` = profundidad en el centro por golpe (antes de la dureza).
-    func dig(at p: SIMD3<Float>, radius R: Float, amount: Float, power: Int) -> DigResult {
+    func dig(at p: SIMD3<Float>, radius R: Float, amount: Float, power: DigPower) -> DigResult {
         var res = DigResult()
         let cs = self.cs
         let i0 = max(0, Int(floor((p.x - R) / cs))), i1 = min(nx, Int(ceil((p.x + R) / cs)))
@@ -417,6 +424,7 @@ final class HeightTerrain {
         guard i0 <= i1, j0 <= j1 else { return res }
         let area = Double(cs * cs)
         let Hm = H
+        let hm = max(0.3, game.hardnessMult)
         for j in j0...j1 {
             for i in i0...i1 {
                 let x = Float(i) * cs, z = Float(j) * cs
@@ -429,9 +437,15 @@ final class HeightTerrain {
                 // Solo se cava lo que está cerca de la superficie tocada (no atraviesa paredes)
                 guard -cur <= p.y + R * 0.9 else { continue }
                 let kind = game.layer(x: x, z: z, depth: cur)
-                let hard = Float(kind.maxHP)
-                let speed = min(1.5, Float(power) / hard)
-                if Float(power) < hard { res.hard = true }
+                let eff: Float
+                switch kind {
+                case .tierra: eff = power.force
+                case .tosca: eff = power.force * power.tosca / (3 * hm)
+                case .piedra: eff = power.force * power.piedra / (7 * hm)
+                case .tesoro: eff = power.force / 4
+                }
+                let speed = min(1.5, eff)
+                if eff < 0.5 { res.hard = true }
                 if kind == .piedra { res.stone = true }
                 let nd = min(Hm, cur + amount * f * speed)
                 let dv = Double(nd - cur) * area

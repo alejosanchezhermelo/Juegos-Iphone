@@ -5,11 +5,17 @@ import SwiftUI
 final class GameState: ObservableObject {
     static let goal = 0.75  // porcentaje del volumen del lote a excavar para terminar la obra
     static let cellSize: Float = 0.25   // separación de los vértices del terreno (en bloques)
+    static let maxCapacityLevel = 30
+    static let maxValueLevel = 30
 
     @Published var money: Double = 0
-    @Published var toolIndex = 0
+    /// Cuántas herramientas de la escalera están desbloqueadas (siempre al menos la mano).
+    @Published var unlocked = 1
+    /// Herramienta elegida en la barra de abajo.
+    @Published var selectedTool = 0
+    /// Nivel de cada mejora de cada herramienta: toolLevels[herramienta][mejora].
+    @Published var toolLevels: [[Int]] = Catalog.tools.map { $0.upgrades.map { _ in 0 } }
     @Published var capacityLevel = 0
-    @Published var speedLevel = 0
     @Published var valueLevel = 0
     @Published var workers = 0
     @Published var obraIndex = 0
@@ -20,6 +26,15 @@ final class GameState: ObservableObject {
     @Published var coffeeUntil = Date.distantPast
     @Published var offlineEarnings: Double = 0
     @Published var showObraComplete = false
+    /// Cartuchos de dinamita en el depósito.
+    @Published var charges = 0
+    /// Cartuchos puestos en el lote esperando el ¡DETONAR! (lo maneja la escena; no se guarda).
+    @Published var placedCharges = 0
+    @Published var difficulty: Difficulty = .normal
+    /// Partida de prueba: plata infinita y atajos. Se guarda aparte de la partida real.
+    @Published private(set) var testMode = false
+    /// Partida nueva: se pregunta la dificultad.
+    @Published var askDifficulty = false
     /// El camión salió a vender y todavía no volvió (no se guarda).
     @Published var truckAway = false
     /// Sube cada vez que las monedas de una venta llegan al contador (para animar el HUD).
@@ -48,43 +63,89 @@ final class GameState: ObservableObject {
 
     var totalVolume: Double { Double(lotNX + 1) * Double(lotNZ + 1) * Double(GameState.cellSize * GameState.cellSize) * Double(lotH) }
 
-    // MARK: Valores derivados
+    // MARK: Herramientas
 
-    var tool: Tool { Catalog.tools[min(toolIndex, Catalog.tools.count - 1)] }
-    var nextTool: Tool? { toolIndex + 1 < Catalog.tools.count ? Catalog.tools[toolIndex + 1] : nil }
+    var tool: Tool { Catalog.tools[min(max(selectedTool, 0), Catalog.tools.count - 1)] }
+    var toolID: ToolID { tool.id }
+    /// La mejor herramienta que tenés (define la carga del camión).
+    var bestTool: Tool { Catalog.tools[min(max(unlocked, 1), Catalog.tools.count) - 1] }
+    var nextTool: Tool? { unlocked < Catalog.tools.count ? Catalog.tools[unlocked] : nil }
     var obra: Obra { Catalog.obra(obraIndex) }
+
+    func level(_ tool: Int, _ kind: UpgradeKind) -> Int {
+        guard tool < toolLevels.count, let k = Catalog.tools[tool].upgrades.firstIndex(of: kind),
+              k < toolLevels[tool].count else { return 0 }
+        return toolLevels[tool][k]
+    }
+
+    private func lv(_ kind: UpgradeKind) -> Float { Float(level(selectedTool, kind)) }
+
+    /// Valores de la herramienta elegida, con sus mejoras.
+    var toolRadius: Float {
+        tool.id == .dynamite ? tool.radius * (1 + 0.12 * lv(.blast)) : tool.radius * (1 + 0.12 * lv(.size))
+    }
+    var toolDepth: Float { tool.id == .dynamite ? tool.depth * (1 + 0.1 * lv(.blast)) : tool.depth }
+    var toolForce: Float {
+        tool.id == .dynamite ? tool.force * (1 + 0.2 * lv(.blast)) : tool.force * (1 + 0.3 * lv(.force))
+    }
+    var toolInterval: Double { tool.interval / (1 + 0.15 * Double(lv(.speed))) }
+    var chargesPerBlast: Int { 2 + level(Catalog.index(of: .dynamite), .charges) }
+    var hardnessMult: Float { difficulty.hardMult }
+
+    // MARK: Valores derivados
 
     var capacity: Int { capacity(atLevel: capacityLevel) }
     var nextCapacity: Int { capacity(atLevel: capacityLevel + 1) }
     private func capacity(atLevel l: Int) -> Int {
-        Int((Double(tool.capacity) * pow(1.3, Double(l))).rounded())
+        Int((Double(bestTool.capacity) * pow(1.3, Double(l))).rounded())
     }
 
-    var upgradeValueMult: Double { pow(1.22, Double(valueLevel)) }
+    var upgradeValueMult: Double { pow(1.25, Double(valueLevel)) }
     var turboActive: Bool { turboUntil > Date() }
     var coffeeActive: Bool { coffeeUntil > Date() }
-    var sellMultiplier: Double { upgradeValueMult * obra.valueMult * (turboActive ? 2 : 1) }
-    var digInterval: TimeInterval { 0.17 / (1 + 0.2 * Double(speedLevel)) }
+    var sellMultiplier: Double { upgradeValueMult * obra.valueMult * difficulty.payMult * (turboActive ? 2 : 1) }
     var workerInterval: TimeInterval { coffeeActive ? 0.5 : 1.5 }
     var isFull: Bool { load >= capacity }
-    var speedMaxed: Bool { speedLevel >= 15 }
+    var capacityMaxed: Bool { capacityLevel >= Self.maxCapacityLevel }
+    var valueMaxed: Bool { valueLevel >= Self.maxValueLevel }
 
-    // MARK: Precios (suben con cada compra)
+    // MARK: Precios (suben con cada compra; la dificultad los multiplica)
+    // Regla de balance: lo que se gana crece ×1,9 por obra (y los lotes son más grandes), mientras que
+    // cada nivel de mejora sube ×1,55–1,8. Así las ganancias le sacan ventaja a los precios con el tiempo.
 
-    var capacityCost: Double { price(60, 1.7, capacityLevel) }
-    var speedCost: Double { price(90, 1.75, speedLevel) }
-    var valueCost: Double { price(150, 1.8, valueLevel) }
-    var workerCost: Double { price(300, 1.85, workers) }
-    var turboCost: Double { price(250, 2.0, obraIndex) }
-    var coffeeCost: Double { price(400, 2.0, obraIndex) }
+    var capacityCost: Double { price(60, 1.65, capacityLevel) }
+    var valueCost: Double { price(150, 1.75, valueLevel) }
+    var workerCost: Double { price(300, 1.8, workers) }
+    var turboCost: Double { price(250, 1.9, obraIndex) }
+    var coffeeCost: Double { price(400, 1.9, obraIndex) }
+    var chargeCost: Double { price(15, 1.9, obraIndex) }
+    var chargePackCost: Double { (chargeCost * 8).rounded() }
+
+    func toolCost(_ t: Tool) -> Double { scaled(t.price) }
+
+    func upgradeCost(_ tool: Int, _ kind: UpgradeKind) -> Double? {
+        let l = level(tool, kind)
+        guard l < kind.maxLevel else { return nil }
+        let t = Catalog.tools[tool]
+        let base = max(20, t.price * 0.18) * kind.priceMult
+        return scaled(base * pow(1.55, Double(l)))
+    }
 
     private func price(_ base: Double, _ growth: Double, _ level: Int) -> Double {
-        (base * pow(growth, Double(level))).rounded()
+        scaled(base * pow(growth, Double(level)))
     }
+
+    private func scaled(_ p: Double) -> Double { (p * difficulty.priceMult).rounded() }
+
+    func canAfford(_ p: Double) -> Bool { testMode || money >= p }
 
     // MARK: Compras
 
     private func pay(_ p: Double) -> Bool {
+        if testMode {
+            Haptics.success()
+            return true
+        }
         guard money >= p else { Haptics.error(); return false }
         money -= p
         Haptics.success()
@@ -92,25 +153,40 @@ final class GameState: ObservableObject {
     }
 
     func buyNextTool() {
-        guard let t = nextTool, pay(t.price) else { return }
-        toolIndex += 1
+        guard let t = nextTool, pay(toolCost(t)) else { return }
+        unlocked += 1
+        selectedTool = unlocked - 1
+        if t.id == .dynamite { charges += 5 }
+        save()
+    }
+
+    func selectTool(_ i: Int) {
+        guard i >= 0, i < unlocked, i != selectedTool else { return }
+        selectedTool = i
+        Haptics.tap()
+    }
+
+    func buyUpgrade(_ tool: Int, _ kind: UpgradeKind) {
+        guard let k = Catalog.tools[tool].upgrades.firstIndex(of: kind),
+              let cost = upgradeCost(tool, kind), pay(cost) else { return }
+        toolLevels[tool][k] += 1
+        save()
+    }
+
+    func buyCharges(_ n: Int) {
+        guard pay(n >= 10 ? chargePackCost : chargeCost * Double(n)) else { return }
+        charges += n
         save()
     }
 
     func buyCapacity() {
-        guard pay(capacityCost) else { return }
+        guard !capacityMaxed, pay(capacityCost) else { return }
         capacityLevel += 1
         save()
     }
 
-    func buySpeed() {
-        guard !speedMaxed, pay(speedCost) else { return }
-        speedLevel += 1
-        save()
-    }
-
     func buyValue() {
-        guard pay(valueCost) else { return }
+        guard !valueMaxed, pay(valueCost) else { return }
         valueLevel += 1
         save()
     }
@@ -130,6 +206,13 @@ final class GameState: ObservableObject {
     func buyCoffee() {
         guard pay(coffeeCost) else { return }
         coffeeUntil = max(coffeeUntil, Date()).addingTimeInterval(60)
+        save()
+    }
+
+    func setDifficulty(_ d: Difficulty) {
+        guard d != difficulty else { return }
+        difficulty = d
+        Haptics.tap()
         save()
     }
 
@@ -169,7 +252,7 @@ final class GameState: ObservableObject {
 
     /// Lo que gana la cuadrilla cuando rompe bloques (va directo a la caja).
     func earnFromWorkers(raw: Double) -> Double {
-        let e = max(1, (raw * upgradeValueMult * obra.valueMult * 0.6 * (turboActive ? 2 : 1)).rounded())
+        let e = max(1, (raw * upgradeValueMult * obra.valueMult * difficulty.payMult * 0.6 * (turboActive ? 2 : 1)).rounded())
         money += e
         totalEarned += e
         return e
@@ -177,7 +260,7 @@ final class GameState: ObservableObject {
 
     /// Cada obrero saca ~0,6 bloques³ cada 1,5 s, que valen ~1 en promedio.
     var workerIncomePerSecond: Double {
-        Double(workers) * 0.6 / 1.5 * upgradeValueMult * obra.valueMult * 0.6
+        Double(workers) * 0.6 / 1.5 * upgradeValueMult * obra.valueMult * difficulty.payMult * 0.6
     }
 
     func completeObra() {
@@ -290,7 +373,7 @@ final class GameState: ObservableObject {
         let elapsed = min(Date().timeIntervalSince(lastActive), 2 * 3600)
         lastActive = Date()
         guard elapsed > 60, workers > 0 else { return }
-        let e = (workerIncomePerSecond * elapsed * 0.5).rounded()
+        let e = (workerIncomePerSecond * elapsed * difficulty.offlineMult).rounded()
         if e >= 1 { offlineEarnings += e }
     }
 
@@ -301,13 +384,79 @@ final class GameState: ObservableObject {
         save()
     }
 
+    // MARK: Modo prueba (partida aparte, plata infinita y atajos)
+
+    func setTestMode(_ on: Bool) {
+        guard on != testMode else { return }
+        save()                               // la partida que se deja queda guardada tal cual
+        testMode = on
+        if demoMode == nil { UserDefaults.standard.set(on, forKey: Self.testFlagKey) }
+        truckAway = false
+        placedCharges = 0
+        offlineEarnings = 0
+        if demoMode == nil, let d = Self.readSave(key: saveKey) {
+            apply(d)
+        } else {
+            newGame()
+            askDifficulty = demoMode == nil
+        }
+        // El tiempo que pasaste en la otra partida no cuenta como "offline"
+        lastActive = Date()
+        save()
+    }
+
+    func testUnlockAll() {
+        unlocked = Catalog.tools.count
+        charges += 20
+        Haptics.success()
+        save()
+    }
+
+    func testMaxUpgrades() {
+        toolLevels = Catalog.tools.map { t in t.upgrades.map { $0.maxLevel } }
+        capacityLevel = max(capacityLevel, 20)
+        valueLevel = max(valueLevel, 20)
+        Haptics.success()
+        save()
+    }
+
+    func testAddCharges() {
+        charges += 10
+        Haptics.success()
+        save()
+    }
+
+    func testNextObra() {
+        if !completedCurrent { completedCurrent = true }
+        nextObra()
+    }
+
+    func testFillLoad() {
+        load = capacity
+        loadFraction = 0
+        loadValue = max(loadValue, Double(capacity) * 1.6)
+        Haptics.success()
+    }
+
+    func testResetLot() {
+        completedCurrent = false
+        showObraComplete = false
+        load = 0
+        loadValue = 0
+        loadFraction = 0
+        progress = 0
+        generateLot()
+        Haptics.success()
+        save()
+    }
+
     // MARK: Guardado
 
     private struct SaveData: Codable {
         var money: Double
-        var toolIndex: Int
+        var toolIndex: Int?            // partidas viejas: índice de la herramienta (escalera de 6)
         var capacityLevel: Int
-        var speedLevel: Int
+        var speedLevel: Int?           // partidas viejas: velocidad global
         var valueLevel: Int
         var workers: Int
         var obraIndex: Int
@@ -326,11 +475,22 @@ final class GameState: ObservableObject {
         var lotDepth: Data?
         var found: [Int]?
         var loadFraction: Double?
+        // Versión 2: escalera de 9 herramientas, mejoras por herramienta, dinamita y dificultad
+        var version: Int?
+        var unlocked: Int?
+        var selectedTool: Int?
+        var toolLevels: [[Int]]?
+        var charges: Int?
+        var difficulty: Int?
     }
 
-    private static let saveKey = "obraEnMarcha.save.v1"
+    private static let realSaveKey = "obraEnMarcha.save.v1"
+    private static let testSaveKey = "obraEnMarcha.save.prueba"
+    private static let testFlagKey = "obraEnMarcha.modoPrueba"
+    private var saveKey: String { testMode ? Self.testSaveKey : Self.realSaveKey }
 
     func save() {
+        guard demoMode == nil else { return }
         lastActive = Date()
         var packed = Data(count: lotDepth.count * 2)
         packed.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
@@ -341,65 +501,129 @@ final class GameState: ObservableObject {
             }
         }
         let d = SaveData(
-            money: money, toolIndex: toolIndex, capacityLevel: capacityLevel,
-            speedLevel: speedLevel, valueLevel: valueLevel, workers: workers,
+            money: money, toolIndex: selectedTool, capacityLevel: capacityLevel,
+            speedLevel: 0, valueLevel: valueLevel, workers: workers,
             obraIndex: obraIndex, load: load, loadValue: loadValue,
             turboUntil: turboUntil, coffeeUntil: coffeeUntil,
             completedCurrent: completedCurrent, totalEarned: totalEarned,
             lastActive: lastActive, lotW: lotW, lotD: lotD, lotH: lotH, lotDepth: packed,
-            found: Array(foundTreasures), loadFraction: loadFraction
+            found: Array(foundTreasures), loadFraction: loadFraction,
+            version: 2, unlocked: unlocked, selectedTool: selectedTool, toolLevels: toolLevels,
+            charges: charges, difficulty: difficulty.rawValue
         )
         if let data = try? JSONEncoder().encode(d) {
-            UserDefaults.standard.set(data, forKey: Self.saveKey)
+            UserDefaults.standard.set(data, forKey: saveKey)
         }
+    }
+
+    private static func readSave(key: String) -> SaveData? {
+        guard let data = UserDefaults.standard.data(forKey: key) else { return nil }
+        return try? JSONDecoder().decode(SaveData.self, from: data)
+    }
+
+    /// Partida desde cero (mano, lote 1, sin plata).
+    private func newGame() {
+        money = 0
+        unlocked = 1
+        selectedTool = 0
+        toolLevels = Catalog.tools.map { $0.upgrades.map { _ in 0 } }
+        capacityLevel = 0
+        valueLevel = 0
+        workers = 0
+        obraIndex = 0
+        load = 0
+        loadValue = 0
+        loadFraction = 0
+        turboUntil = .distantPast
+        coffeeUntil = .distantPast
+        completedCurrent = false
+        showObraComplete = false
+        totalEarned = 0
+        charges = 0
+        difficulty = .normal
+        progress = 0
+        generateLot()
+    }
+
+    private func apply(_ d: SaveData) {
+        money = d.money
+        capacityLevel = d.capacityLevel
+        valueLevel = d.valueLevel
+        workers = d.workers
+        obraIndex = d.obraIndex
+        toolLevels = Catalog.tools.map { $0.upgrades.map { _ in 0 } }
+        if (d.version ?? 1) >= 2 {
+            unlocked = min(max(d.unlocked ?? 1, 1), Catalog.tools.count)
+            selectedTool = min(max(d.selectedTool ?? 0, 0), unlocked - 1)
+            if let saved = d.toolLevels {
+                for (i, row) in saved.enumerated() where i < toolLevels.count {
+                    for (k, l) in row.enumerated() where k < toolLevels[i].count {
+                        toolLevels[i][k] = min(max(0, l), Catalog.tools[i].upgrades[k].maxLevel)
+                    }
+                }
+            }
+            charges = max(0, d.charges ?? 0)
+            difficulty = Difficulty(rawValue: d.difficulty ?? 1) ?? .normal
+        } else {
+            // Partida de la versión anterior: las herramientas viejas pasan a la escalera nueva
+            // (Pala, Pala ancha, Pico y pala, Minicargadora, Retro, Excavadora gigante).
+            let old = min(max(d.toolIndex ?? 0, 0), 5)
+            let mapped: [ToolID] = [.shovel, .shovel, .pickaxe, .skidsteer, .backhoe, .excavator]
+            let idx = Catalog.index(of: mapped[old])
+            unlocked = idx + 1
+            selectedTool = idx
+            if old == 1 {
+                toolLevels[idx][0] = 2          // la pala ancha era más grande
+                capacityLevel += 2
+            }
+            // La velocidad global de antes pasa a la herramienta que estabas usando
+            if let k = Catalog.tools[idx].upgrades.firstIndex(of: .speed) {
+                toolLevels[idx][k] = min(d.speedLevel ?? 0, UpgradeKind.speed.maxLevel)
+            }
+            if unlocked > Catalog.index(of: .dynamite) { charges = 10 }
+            difficulty = .normal
+        }
+        capacityLevel = min(capacityLevel, Self.maxCapacityLevel)
+        valueLevel = min(valueLevel, Self.maxValueLevel)
+        load = d.load
+        loadValue = d.loadValue
+        turboUntil = d.turboUntil
+        coffeeUntil = d.coffeeUntil
+        completedCurrent = d.completedCurrent
+        showObraComplete = d.completedCurrent
+        totalEarned = d.totalEarned
+        lastActive = d.lastActive
+        loadFraction = d.loadFraction ?? 0
+        generateLot()
+        if let w = d.lotW, let h = d.lotH, let dd = d.lotD, let data = d.lotDepth,
+           w == lotW, h == lotH, dd == lotD, data.count == lotDepth.count * 2 {
+            let bytes = [UInt8](data)
+            for i in 0..<lotDepth.count {
+                let mm = UInt16(bytes[i * 2]) | (UInt16(bytes[i * 2 + 1]) << 8)
+                lotDepth[i] = min(Float(h), Float(mm) / 1000)
+            }
+            foundTreasures = Set(d.found ?? [])
+            recomputeRemoved()
+        }
+        // La carga se cuenta en bloques 3D: si quedó algo raro, se recorta.
+        load = min(load, capacity)
+        progress = min(1, removedVolume / max(totalVolume, 1))
     }
 
     static func loadFromDisk() -> GameState {
         let g = GameState()
-        let demo = UserDefaults.standard.string(forKey: "demo")
-        if demo == nil, let data = UserDefaults.standard.data(forKey: saveKey),
-           let d = try? JSONDecoder().decode(SaveData.self, from: data) {
-            g.money = d.money
-            g.toolIndex = d.toolIndex
-            g.capacityLevel = d.capacityLevel
-            g.speedLevel = d.speedLevel
-            g.valueLevel = d.valueLevel
-            g.workers = d.workers
-            g.obraIndex = d.obraIndex
-            g.load = d.load
-            g.loadValue = d.loadValue
-            g.turboUntil = d.turboUntil
-            g.coffeeUntil = d.coffeeUntil
-            g.completedCurrent = d.completedCurrent
-            g.showObraComplete = d.completedCurrent
-            g.totalEarned = d.totalEarned
-            g.lastActive = d.lastActive
-            g.loadFraction = d.loadFraction ?? 0
-            if let w = d.lotW, let h = d.lotH, let dd = d.lotD, let data = d.lotDepth,
-               w == g.obra.width, h == g.obra.layers, dd == g.obra.length {
-                g.generateLot()
-                if data.count == g.lotDepth.count * 2 {
-                    let bytes = [UInt8](data)
-                    for i in 0..<g.lotDepth.count {
-                        let mm = UInt16(bytes[i * 2]) | (UInt16(bytes[i * 2 + 1]) << 8)
-                        g.lotDepth[i] = min(Float(h), Float(mm) / 1000)
-                    }
-                    g.foundTreasures = Set(d.found ?? [])
-                    g.recomputeRemoved()
-                }
-            }
-            // La carga se cuenta en bloques 3D (más chicos): si quedó algo raro, se recorta.
-            g.load = min(g.load, g.capacity)
-        }
-        if g.lotDepth.isEmpty {
-            // Partida nueva o partida vieja: se arma el lote desde cero (la plata y las compras se conservan)
+        if let demo = g.demoMode {
             g.generateLot()
-        }
-        g.progress = min(1, g.removedVolume / max(g.totalVolume, 1))
-        if let demo = demo {
             g.applyDemo(demo)
-        } else {
+            return g
+        }
+        g.testMode = UserDefaults.standard.bool(forKey: testFlagKey)
+        if let d = readSave(key: g.saveKey) {
+            g.apply(d)
             g.computeOffline()
+        } else {
+            g.newGame()
+            g.askDifficulty = true
         }
         return g
     }
@@ -412,27 +636,71 @@ final class GameState: ObservableObject {
         obraIndex = 0
         generateLot()
         progress = 0
-        guard name != "inicio" else { return }
-        if name == "offline" {
+        switch name {
+        case "inicio":
+            return
+        case "nueva":
+            askDifficulty = true
+            return
+        case "offline":
             workers = 3
+            unlocked = 2
+            selectedTool = 1
             money = 2_340
             totalEarned = 5_000
             offlineEarnings = 1_850
             return
+        default:
+            break
         }
         money = 12_340
-        toolIndex = 3
+        unlocked = 5
+        selectedTool = 4
         capacityLevel = 3
-        speedLevel = 2
         valueLevel = 2
         workers = 4
         totalEarned = 25_000
+        toolLevels[1] = [3, 2, 4]
+        toolLevels[4] = [2, 1, 3]
+        switch name {
+        case "herramientas":
+            unlocked = 7
+            selectedTool = 3
+            charges = 12
+            workers = 2
+        case "dinamita", "explosion":
+            unlocked = 7
+            selectedTool = Catalog.index(of: .dynamite)
+            charges = 40
+            toolLevels[selectedTool] = [3, 3]
+            obraIndex = 3
+            generateLot()
+        case "retro":
+            unlocked = 6
+            selectedTool = 5
+        case "rotopala":
+            unlocked = 9
+            selectedTool = 8
+            obraIndex = 4
+            generateLot()
+            money = 48_200_000
+        case "ajustes", "prueba":
+            setTestMode(true)
+            unlocked = 9
+            selectedTool = 6
+            charges = 30
+            workers = 3
+            difficulty = .facil
+        default:
+            break
+        }
         load = Int(Double(capacity) * 0.7)
         loadValue = Double(load) * 2
-        turboUntil = Date().addingTimeInterval(42)
+        if name == "partida" || name == "tienda" { turboUntil = Date().addingTimeInterval(42) }
         // Pozo con fondo plano, una terraza y la pared de atrás cortada a pique (se ven las capas)
         let cs = GameState.cellSize
         let W = Float(lotW), D = Float(lotD), H = Float(lotH)
+        let deep: Float = name == "rotopala" || name == "dinamita" || name == "explosion" ? 0.55 : 0.95
         func smooth(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
             let t = min(1, max(0, (x - e0) / (e1 - e0)))
             return t * t * (3 - 2 * t)
@@ -442,8 +710,8 @@ final class GameState: ObservableObject {
                 let x = Float(i) * cs, z = Float(j) * cs
                 let dx = (x - W * 0.52) / (W * 0.4), dz = (z - D * 0.36) / (D * 0.4)
                 let r = pow(pow(abs(dx), 3) + pow(abs(dz), 3), 1 / 3)
-                var d = H * 0.95 * (1 - smooth(0.5, 1.0, r))
-                let terrace = H * 0.45 * (1 - smooth(1.0, 1.25, r))
+                var d = H * deep * (1 - smooth(0.5, 1.0, r))
+                let terrace = H * 0.45 * deep * (1 - smooth(1.0, 1.25, r))
                 d = max(d, terrace)
                 lotDepth[lotIndex(i, j)] = min(H, d)
             }
