@@ -5,7 +5,7 @@ import UIKit
 
 struct Tool {
     let name: String
-    let emoji: String
+    let image: String     // nombre de la imagen en Assets.xcassets
     let radius: CGFloat   // alcance de cada palada (puntos)
     let capacity: Int     // carga base de la carretilla
     let power: Int        // golpes por palada (rompe tosca y piedra más rápido)
@@ -41,10 +41,12 @@ enum CellKind: Int {
 
     var value: Double {
         switch self {
-        case .tierra: return 1
-        case .tosca: return 3
-        case .piedra: return 8
-        case .tesoro: return 80
+        // Las celdas ahora son más chicas (más detalle): cada una vale la mitad
+        // y la carretilla lleva el doble, así la economía queda igual por superficie.
+        case .tierra: return 0.5
+        case .tosca: return 1.5
+        case .piedra: return 4
+        case .tesoro: return 40
         }
     }
 
@@ -60,12 +62,12 @@ enum CellKind: Int {
 
 enum Catalog {
     static let tools: [Tool] = [
-        Tool(name: "Pala", emoji: "🪏", radius: 16, capacity: 12, power: 1, price: 0),
-        Tool(name: "Pala ancha", emoji: "🪏", radius: 23, capacity: 25, power: 1, price: 400),
-        Tool(name: "Pico y pala", emoji: "⛏️", radius: 26, capacity: 45, power: 2, price: 3_000),
-        Tool(name: "Minicargadora", emoji: "🚜", radius: 34, capacity: 100, power: 3, price: 25_000),
-        Tool(name: "Retroexcavadora", emoji: "🚜", radius: 44, capacity: 240, power: 5, price: 200_000),
-        Tool(name: "Excavadora gigante", emoji: "🏗️", radius: 58, capacity: 600, power: 9, price: 1_600_000),
+        Tool(name: "Pala", image: "tool_pala", radius: 16, capacity: 24, power: 1, price: 0),
+        Tool(name: "Pala ancha", image: "tool_pala_ancha", radius: 23, capacity: 50, power: 1, price: 400),
+        Tool(name: "Pico y pala", image: "tool_pico", radius: 26, capacity: 90, power: 2, price: 3_000),
+        Tool(name: "Minicargadora", image: "tool_minicargadora", radius: 34, capacity: 200, power: 3, price: 25_000),
+        Tool(name: "Retroexcavadora", image: "tool_retro", radius: 44, capacity: 480, power: 5, price: 200_000),
+        Tool(name: "Excavadora gigante", image: "tool_excavadora", radius: 58, capacity: 1_200, power: 9, price: 1_600_000),
     ]
 
     private static let obraNames = [
@@ -81,8 +83,8 @@ enum Catalog {
         let k = i % obraNames.count
         let cycle = i / obraNames.count
         let level = Double(i)
-        let cols = min(18 + k * 2 + cycle * 2, 34)
-        let rows = Int((Double(cols) * 1.15).rounded())
+        let cols = min(26 + k * 2 + cycle * 2, 36)
+        let rows = Int((Double(cols) * 1.05).rounded())
         let name = cycle == 0 ? obraNames[k] : "\(obraNames[k]) \(cycle + 1)"
         return Obra(
             name: name,

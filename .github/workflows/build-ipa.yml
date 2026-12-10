@@ -77,7 +77,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" build/Debug-iphonesimulator/ObraEnMarcha.app
           mkdir -p capturas
-          for estado in inicio partida tienda terminada; do
+          for estado in inicio partida tienda terminada offline; do
             xcrun simctl launch "$UDID" com.alejo.obraenmarcha -demo "$estado"
             sleep 6
             xcrun simctl io "$UDID" screenshot "capturas/$estado.png"

@@ -19,6 +19,10 @@ final class GameState: ObservableObject {
     @Published var coffeeUntil = Date.distantPast
     @Published var offlineEarnings: Double = 0
     @Published var showObraComplete = false
+    /// El camión salió a vender y todavía no volvió (no se guarda).
+    @Published var truckAway = false
+    /// Sube cada vez que las monedas de una venta llegan al contador (para animar el HUD).
+    @Published var coinPulse = 0
 
     var completedCurrent = false
     var totalEarned: Double = 0
@@ -278,8 +282,11 @@ final class GameState: ObservableObject {
             g.cellKind = d.cellKind
             g.cellHP = d.cellHP
         }
-        if g.cellHP.isEmpty || g.cellHP.count != g.gridCols * g.gridRows || g.cellKind.count != g.cellHP.count {
+        if g.cellHP.isEmpty || g.cellHP.count != g.gridCols * g.gridRows || g.cellKind.count != g.cellHP.count
+            || g.gridCols != g.obra.cols || g.gridRows != g.obra.rows {
+            // Partidas viejas tenían otra grilla: se arma el lote de nuevo con celdas más chicas
             g.generateGrid()
+            g.progress = 0
         }
         if let demo = UserDefaults.standard.string(forKey: "demo") {
             g.applyDemo(demo)
@@ -297,6 +304,13 @@ final class GameState: ObservableObject {
         obraIndex = 0
         generateGrid()
         guard name != "inicio" else { return }
+        if name == "offline" {
+            workers = 3
+            money = 2_340
+            totalEarned = 5_000
+            offlineEarnings = 1_850
+            return
+        }
         money = 2_340
         toolIndex = 2
         capacityLevel = 3
@@ -304,7 +318,7 @@ final class GameState: ObservableObject {
         valueLevel = 2
         workers = 3
         totalEarned = 5_000
-        load = 61
+        load = 120
         loadValue = 90
         turboUntil = Date().addingTimeInterval(42)
         // Excavar un pozo con forma de embudo
