@@ -2099,6 +2099,20 @@ final class GameWorld: NSObject {
             if k > 1.5, demoStep == 0 {
                 demoStep = 1
                 demoPlaceCharges()
+            } else if k > 7, demoStep == 1 {
+                demoStep = 2
+                // DEBUG temporal: estado de los cartuchos
+                var lines: [String] = ["n=\(chargeNodes.count) det=\(detonating) tool=\(toolID)"]
+                for c in chargeNodes.prefix(3) {
+                    let q = c.presentation.simdWorldPosition
+                    let (mn, mx) = c.boundingBox
+                    lines.append(String(format: "par=%d y=%.2f d=%.2f h=%d o=%.2f ch=%d bb=%.1f..%.1f",
+                                        c.parent == nil ? 0 : 1, q.y, -game.depthAt(x: q.x, z: q.z),
+                                        c.isHidden ? 1 : 0, c.opacity, c.childNodes.count, mn.y, mx.y))
+                }
+                for (i, l) in lines.enumerated() {
+                    overlay.debugText(l, y: 260 + CGFloat(i) * 22)
+                }
             }
         case "explosion":
             // Pone los cartuchos, detona y congela la escena en pleno estallido para la captura
