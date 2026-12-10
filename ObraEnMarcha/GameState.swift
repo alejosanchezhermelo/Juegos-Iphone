@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Todo el progreso del jugador. Se guarda en el iPhone (UserDefaults).
 final class GameState: ObservableObject {
-    static let goal = 0.85  // porcentaje del lote a excavar para terminar la obra
+    static let goal = 0.75  // porcentaje del volumen del lote a excavar para terminar la obra
+    static let cellSize: Float = 0.25   // separación de los vértices del terreno (en bloques)
 
     @Published var money: Double = 0
     @Published var toolIndex = 0
@@ -28,21 +29,24 @@ final class GameState: ObservableObject {
     var totalEarned: Double = 0
     var lastActive = Date()
 
-    // Estado del lote actual: un volumen de bloques (lo usa la escena 3D).
-    // Índice = (y * gridD + z) * gridW + x, con y = 0 la capa de arriba.
-    var gridW = 0
-    var gridH = 0
-    var gridD = 0
-    var voxKind: [UInt8] = []
-    var voxHP: [UInt8] = []
-    /// Bloques que quedan sin romper (se mantiene al día al cavar).
-    var remainingBlocks = 0
+    // Estado del lote actual: un campo de alturas (profundidad cavada en cada vértice).
+    // Índice = j * (lotNX + 1) + i; el vértice (i, j) está en x = i * cellSize, z = j * cellSize.
+    var lotW = 0          // ancho en X (bloques)
+    var lotD = 0          // fondo en Z
+    var lotH = 0          // profundidad máxima
+    var lotNX = 0
+    var lotNZ = 0
+    var lotDepth: [Float] = []
+    var removedVolume: Double = 0
+    var treasures: [BuriedTreasure] = []
+    var foundTreasures = Set<Int>()
+    /// Fracción de carga que todavía no completa una unidad.
+    var loadFraction: Double = 0
     /// Cambia cada vez que se genera un lote nuevo (la escena lo usa para rearmarse).
     var gridGeneration = 0
+    private var layerPhase: [Float] = [0, 0, 0, 0, 0, 0]
 
-    var totalBlocks: Int { gridW * gridH * gridD }
-
-    @inline(__always) func voxIndex(_ x: Int, _ y: Int, _ z: Int) -> Int { (y * gridD + z) * gridW + x }
+    var totalVolume: Double { Double(lotNX + 1) * Double(lotNZ + 1) * Double(GameState.cellSize * GameState.cellSize) * Double(lotH) }
 
     // MARK: Valores derivados
 
@@ -131,9 +135,24 @@ final class GameState: ObservableObject {
 
     // MARK: Juego
 
-    func addLoad(value: Double) {
-        load += 1
+    /// Suma tierra a la carretilla (volumen en bloques³ y su valor).
+    func addVolume(_ v: Double, value: Double) {
+        guard v > 0 else { return }
+        loadFraction += v
         loadValue += value
+        if loadFraction >= 1 {
+            let whole = Int(loadFraction)
+            loadFraction -= Double(whole)
+            load = min(capacity, load + whole)
+        }
+    }
+
+    /// Un tesoro encontrado se cobra en el acto.
+    func earnTreasure(_ base: Double) -> Double {
+        let e = max(1, (base * sellMultiplier).rounded())
+        money += e
+        totalEarned += e
+        return e
     }
 
     /// Vende la carga de la carretilla y devuelve lo ganado.
@@ -143,6 +162,7 @@ final class GameState: ObservableObject {
         totalEarned += earned
         load = 0
         loadValue = 0
+        loadFraction = 0
         save()
         return earned
     }
@@ -155,9 +175,9 @@ final class GameState: ObservableObject {
         return e
     }
 
-    /// Cada obrero da 3 golpes cada 1,5 s sobre bloques que valen ~0,2 en promedio.
+    /// Cada obrero saca ~0,6 bloques³ cada 1,5 s, que valen ~1 en promedio.
     var workerIncomePerSecond: Double {
-        Double(workers) * 3 * 0.2 / 1.5 * upgradeValueMult * obra.valueMult * 0.6
+        Double(workers) * 0.6 / 1.5 * upgradeValueMult * obra.valueMult * 0.6
     }
 
     func completeObra() {
@@ -175,97 +195,93 @@ final class GameState: ObservableObject {
         completedCurrent = false
         showObraComplete = false
         progress = 0
-        generateGrid()
+        generateLot()
         save()
     }
 
     func updateProgress() {
-        let total = totalBlocks
+        let total = totalVolume
         guard total > 0 else { return }
-        let p = 1 - Double(remainingBlocks) / Double(total)
+        let p = min(1, removedVolume / total)
         if abs(progress - p) > 0.0005 { progress = p }
         if p >= GameState.goal && !completedCurrent { completeObra() }
     }
 
-    /// Tipo de suelo de la pared de tierra que rodea el lote (no se cava; solo se ve).
-    func wallKind(x: Int, y: Int, z: Int) -> CellKind {
-        let d = Double(y) / Double(max(gridH - 1, 1))
-        let wob = 0.05 * sin(Double(x) * 0.7 + Double(z) * 0.45) + 0.04 * sin(Double(x + z) * 0.31 + 1.3)
-        if d < layerTierra + wob { return .tierra }
-        if d < layerTosca + wob { return .tosca }
-        return .piedra
+    // MARK: Capas del suelo (deterministas: la misma función decide dureza, valor y color)
+
+    private var layerTierra: Float { max(0.22, 0.36 - 0.025 * Float(obraIndex)) }
+    private var layerTosca: Float { max(0.48, 0.7 - 0.035 * Float(obraIndex)) }
+
+    func layer(x: Float, z: Float, depth d: Float) -> CellKind {
+        let H = Float(lotH)
+        let p = layerPhase
+        let n1 = 0.5 * sin(x * 0.31 + p[0]) + 0.5 * sin(z * 0.27 + p[1])
+        let n2 = 0.5 * sin(x * 0.23 + z * 0.19 + p[2]) + 0.5 * cos(z * 0.33 - x * 0.12 + p[3])
+        let tierraEnd = H * (layerTierra + 0.07 * n1)
+        let toscaEnd = H * (layerTosca + 0.07 * n2)
+        let pocket = sin(x * 0.55 + p[4]) * sin(z * 0.5 + p[5]) * sin(d * 0.9 + p[0])
+        if d < tierraEnd {
+            return pocket > 0.7 - Float(obra.toscaChance) ? .tosca : .tierra
+        }
+        if d < toscaEnd {
+            return pocket < -0.85 + Float(obra.piedraChance) ? .piedra : .tosca
+        }
+        return pocket > 0.75 ? .tosca : .piedra
     }
 
-    private var layerTierra: Double { max(0.2, 0.36 - 0.025 * Double(obraIndex)) }
-    private var layerTosca: Double { max(0.45, 0.7 - 0.035 * Double(obraIndex)) }
+    @inline(__always) func lotIndex(_ i: Int, _ j: Int) -> Int { j * (lotNX + 1) + i }
 
-    func generateGrid() {
-        let o = obra
+    /// Profundidad cavada en un punto cualquiera (interpolada).
+    func depthAt(x: Float, z: Float) -> Float {
+        let cs = GameState.cellSize
+        let fx = min(max(x / cs, 0), Float(lotNX)), fz = min(max(z / cs, 0), Float(lotNZ))
+        let i = min(Int(fx), lotNX - 1), j = min(Int(fz), lotNZ - 1)
+        let tx = fx - Float(i), tz = fz - Float(j)
+        let a = lotDepth[lotIndex(i, j)], b = lotDepth[lotIndex(i + 1, j)]
+        let c = lotDepth[lotIndex(i, j + 1)], d = lotDepth[lotIndex(i + 1, j + 1)]
+        return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz
+    }
+
+    private func setupLayers() {
         var rng = SeededRNG(seed: UInt64(obraIndex + 1) &* 7919)
-        gridW = o.width
-        gridH = o.layers
-        gridD = o.length
-        gridGeneration += 1
-        let n = gridW * gridH * gridD
-        voxKind = [UInt8](repeating: 0, count: n)
-        voxHP = [UInt8](repeating: 0, count: n)
-
-        // Ondas suaves (deterministas) para que las capas no sean planas y haya bolsones.
-        var allWaves: [(Double, Double, Double, Double)] = []
-        for _ in 0..<9 {
-            let a = Double.random(in: 0.18...0.55, using: &rng)
-            let b = Double.random(in: 0.2...0.6, using: &rng)
-            let c = Double.random(in: 0.18...0.55, using: &rng)
-            let p = Double.random(in: 0...6.28, using: &rng)
-            allWaves.append((a, b, c, p))
+        layerPhase = (0..<6).map { _ in Float(Double.random(in: 0...6.28, using: &rng)) }
+        // Tesoros y reliquias enterrados (siempre los mismos para cada obra)
+        treasures = []
+        let W = Float(lotW), D = Float(lotD), H = Float(lotH)
+        let count = 6 + min(obraIndex, 6)
+        for k in 0..<count {
+            let kind = k == 0 ? 2 : (k % 2)
+            let depth = kind == 2 ? Float.random(in: (H * 0.55)...(H - 0.9), using: &rng)
+                                  : Float.random(in: 0.9...(H - 0.5), using: &rng)
+            let margin: Float = kind == 2 ? 3 : 1.5
+            let x = Float.random(in: margin...(W - margin), using: &rng)
+            let z = Float.random(in: margin...(D - margin), using: &rng)
+            let base: Double = kind == 2 ? 400 : (kind == 1 ? 60 : 40)
+            treasures.append(BuriedTreasure(x: x, z: z, depth: depth, kind: kind,
+                                            value: base * (1 + Double(depth / H)),
+                                            yaw: Float.random(in: 0...6.28, using: &rng)))
         }
-        let layerWaves = Array(allWaves[0..<3])
-        let pocketWaves = Array(allWaves[3..<6])
-        let stoneWaves = Array(allWaves[6..<9])
-        func eval(_ w: [(Double, Double, Double, Double)], _ x: Double, _ y: Double, _ z: Double) -> Double {
-            var s = 0.0
-            for (a, b, c, p) in w { s += sin(x * a + y * b * 0.5 + z * c + p) }
-            return s / Double(w.count)
-        }
-
-        var count = 0
-        for y in 0..<gridH {
-            let d = Double(y) / Double(max(gridH - 1, 1))
-            for z in 0..<gridD {
-                for x in 0..<gridW {
-                    let fx = Double(x), fy = Double(y), fz = Double(z)
-                    let wob = 0.09 * eval(layerWaves, fx, 0, fz)
-                    let pocket = eval(pocketWaves, fx, fy, fz)
-                    let stone = eval(stoneWaves, fx, fy, fz)
-                    let r = Double.random(in: 0..<1, using: &rng)
-                    var kind: CellKind
-                    if y == 0 {
-                        kind = .tierra
-                    } else if d < layerTierra + wob {
-                        kind = pocket > 0.62 - o.toscaChance ? .tosca : .tierra
-                        if r < o.piedraChance * 0.08 { kind = .piedra }
-                    } else if d < layerTosca + wob {
-                        kind = .tosca
-                        if pocket < -0.7 { kind = .tierra }
-                        if stone > 0.75 - o.piedraChance { kind = .piedra }
-                    } else {
-                        kind = stone < -0.55 ? .tosca : .piedra
-                    }
-                    if y >= 2 && r > 1 - o.tesoroChance * 0.5 * (0.3 + 1.6 * d) { kind = .tesoro }
-                    let i = (y * gridD + z) * gridW + x
-                    voxKind[i] = UInt8(kind.rawValue)
-                    voxHP[i] = UInt8(kind.maxHP)
-                    count += 1
-                }
-            }
-        }
-        remainingBlocks = count
     }
 
-    func recountRemaining() {
-        var c = 0
-        for h in voxHP where h > 0 { c += 1 }
-        remainingBlocks = c
+    func generateLot() {
+        let o = obra
+        lotW = o.width
+        lotD = o.length
+        lotH = o.layers
+        lotNX = Int((Float(lotW) / GameState.cellSize).rounded())
+        lotNZ = Int((Float(lotD) / GameState.cellSize).rounded())
+        lotDepth = [Float](repeating: 0, count: (lotNX + 1) * (lotNZ + 1))
+        removedVolume = 0
+        foundTreasures = []
+        setupLayers()
+        gridGeneration += 1
+    }
+
+    func recomputeRemoved() {
+        let a = Double(GameState.cellSize * GameState.cellSize)
+        var v = 0.0
+        for d in lotDepth { v += Double(d) }
+        removedVolume = v * a
     }
 
     // MARK: Ganancias mientras no jugás
@@ -302,22 +318,26 @@ final class GameState: ObservableObject {
         var completedCurrent: Bool
         var totalEarned: Double
         var lastActive: Date
-        // Lote 3D (las partidas 2D viejas no los tienen: se arma el lote de nuevo)
-        var gridW: Int?
-        var gridH: Int?
-        var gridD: Int?
-        /// Un byte por bloque: tipo en los 2 bits altos (<< 6), golpes que le quedan en los bajos.
-        var vox: Data?
+        // Lote 3D (las partidas viejas no lo tienen: se arma el lote de nuevo)
+        var lotW: Int?
+        var lotD: Int?
+        var lotH: Int?
+        /// Profundidad de cada vértice en milímetros (UInt16, little endian).
+        var lotDepth: Data?
+        var found: [Int]?
+        var loadFraction: Double?
     }
 
     private static let saveKey = "obraEnMarcha.save.v1"
 
     func save() {
         lastActive = Date()
-        var packed = Data(count: voxHP.count)
+        var packed = Data(count: lotDepth.count * 2)
         packed.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
-            for i in 0..<voxHP.count {
-                buf[i] = (voxKind[i] << 6) | (voxHP[i] & 0x3F)
+            for i in 0..<lotDepth.count {
+                let mm = UInt16(min(65_000, max(0, (lotDepth[i] * 1000).rounded())))
+                buf[i * 2] = UInt8(mm & 0xFF)
+                buf[i * 2 + 1] = UInt8(mm >> 8)
             }
         }
         let d = SaveData(
@@ -326,7 +346,8 @@ final class GameState: ObservableObject {
             obraIndex: obraIndex, load: load, loadValue: loadValue,
             turboUntil: turboUntil, coffeeUntil: coffeeUntil,
             completedCurrent: completedCurrent, totalEarned: totalEarned,
-            lastActive: lastActive, gridW: gridW, gridH: gridH, gridD: gridD, vox: packed
+            lastActive: lastActive, lotW: lotW, lotD: lotD, lotH: lotH, lotDepth: packed,
+            found: Array(foundTreasures), loadFraction: loadFraction
         )
         if let data = try? JSONEncoder().encode(d) {
             UserDefaults.standard.set(data, forKey: Self.saveKey)
@@ -353,24 +374,28 @@ final class GameState: ObservableObject {
             g.showObraComplete = d.completedCurrent
             g.totalEarned = d.totalEarned
             g.lastActive = d.lastActive
-            if let w = d.gridW, let h = d.gridH, let dd = d.gridD, let vox = d.vox,
-               w == g.obra.width, h == g.obra.layers, dd == g.obra.length, vox.count == w * h * dd {
-                g.gridW = w
-                g.gridH = h
-                g.gridD = dd
-                g.voxKind = vox.map { $0 >> 6 }
-                g.voxHP = vox.map { $0 & 0x3F }
-                g.gridGeneration += 1
-                g.recountRemaining()
+            g.loadFraction = d.loadFraction ?? 0
+            if let w = d.lotW, let h = d.lotH, let dd = d.lotD, let data = d.lotDepth,
+               w == g.obra.width, h == g.obra.layers, dd == g.obra.length {
+                g.generateLot()
+                if data.count == g.lotDepth.count * 2 {
+                    let bytes = [UInt8](data)
+                    for i in 0..<g.lotDepth.count {
+                        let mm = UInt16(bytes[i * 2]) | (UInt16(bytes[i * 2 + 1]) << 8)
+                        g.lotDepth[i] = min(Float(h), Float(mm) / 1000)
+                    }
+                    g.foundTreasures = Set(d.found ?? [])
+                    g.recomputeRemoved()
+                }
             }
             // La carga se cuenta en bloques 3D (más chicos): si quedó algo raro, se recorta.
             g.load = min(g.load, g.capacity)
         }
-        if g.voxHP.isEmpty {
-            // Partida nueva o partida 2D vieja: se arma el lote 3D desde cero (la plata y las compras se conservan)
-            g.generateGrid()
+        if g.lotDepth.isEmpty {
+            // Partida nueva o partida vieja: se arma el lote desde cero (la plata y las compras se conservan)
+            g.generateLot()
         }
-        g.progress = 1 - Double(g.remainingBlocks) / Double(max(g.totalBlocks, 1))
+        g.progress = min(1, g.removedVolume / max(g.totalVolume, 1))
         if let demo = demo {
             g.applyDemo(demo)
         } else {
@@ -385,7 +410,7 @@ final class GameState: ObservableObject {
 
     func applyDemo(_ name: String) {
         obraIndex = 0
-        generateGrid()
+        generateLot()
         progress = 0
         guard name != "inicio" else { return }
         if name == "offline" {
@@ -403,33 +428,46 @@ final class GameState: ObservableObject {
         workers = 4
         totalEarned = 25_000
         load = Int(Double(capacity) * 0.7)
-        loadValue = Double(load) * 0.3
+        loadValue = Double(load) * 2
         turboUntil = Date().addingTimeInterval(42)
-        // Pozo escalonado (en terrazas) para que se vean las capas de suelo
-        let cx = Double(gridW) * 0.52, cz = Double(gridD) * 0.5
-        for z in 0..<gridD {
-            for x in 0..<gridW {
-                let dx = (Double(x) + 0.5 - cx) / (Double(gridW) * 0.5)
-                let dz = (Double(z) + 0.5 - cz) / (Double(gridD) * 0.5)
-                let r = max(abs(dx) * 0.9, abs(dz)) * 0.75 + sqrt(dx * dx + dz * dz) * 0.3
-                var depth = Int((Double(gridH) * (1.12 - r * 1.05)).rounded(.down))
-                depth = max(0, min(gridH, depth))
-                if depth < gridH { depth -= depth % 2 }   // terrazas de 2 bloques
-                if x <= 1 || z <= 1 || x >= gridW - 2 { depth = min(depth, 1) }
-                for y in 0..<depth {
-                    voxHP[voxIndex(x, y, z)] = 0
-                }
+        // Pozo con fondo plano, una terraza y la pared de atrás cortada a pique (se ven las capas)
+        let cs = GameState.cellSize
+        let W = Float(lotW), D = Float(lotD), H = Float(lotH)
+        func smooth(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
+            let t = min(1, max(0, (x - e0) / (e1 - e0)))
+            return t * t * (3 - 2 * t)
+        }
+        for j in 0...lotNZ {
+            for i in 0...lotNX {
+                let x = Float(i) * cs, z = Float(j) * cs
+                let dx = (x - W * 0.52) / (W * 0.4), dz = (z - D * 0.36) / (D * 0.4)
+                let r = pow(pow(abs(dx), 3) + pow(abs(dz), 3), 1 / 3)
+                var d = H * 0.95 * (1 - smooth(0.5, 1.0, r))
+                let terrace = H * 0.45 * (1 - smooth(1.0, 1.25, r))
+                d = max(d, terrace)
+                lotDepth[lotIndex(i, j)] = min(H, d)
             }
         }
-        // Algunos bloques golpeados
-        for i in stride(from: 0, to: voxHP.count, by: 7) where voxHP[i] > 1 {
-            voxHP[i] = 1
+        recomputeRemoved()
+        for (k, t) in treasures.enumerated() where depthAt(x: t.x, z: t.z) > t.depth + 0.4 {
+            foundTreasures.insert(k)
         }
-        recountRemaining()
-        progress = 1 - Double(remainingBlocks) / Double(max(totalBlocks, 1))
+        progress = min(1, removedVolume / max(totalVolume, 1))
         if name == "terminada" {
             completedCurrent = true
             showObraComplete = true
         }
     }
+}
+
+/// Algo enterrado en el lote (aparece cuando el terreno baja hasta ahí).
+struct BuriedTreasure {
+    let x: Float
+    let z: Float
+    let depth: Float
+    let kind: Int        // 0 pepita de oro, 1 moneda antigua, 2 fósil de gliptodonte
+    let value: Double
+    let yaw: Float
+
+    var model: String { ["gold_nugget", "relic_coin", "relic_glyptodon"][min(max(kind, 0), 2)] }
 }

@@ -44,14 +44,13 @@ enum CellKind: Int {
         }
     }
 
-    /// Valor base de un bloque (el lote 3D tiene muchos más bloques que la grilla 2D,
-    /// así que cada uno vale menos y la carretilla lleva más). Más profundo paga más: ver `value(depth:)`.
+    /// Valor de un bloque³ de este suelo. Más profundo paga más: ver `value(depth:)`.
     var value: Double {
         switch self {
-        case .tierra: return 0.12
-        case .tosca: return 0.35
-        case .piedra: return 0.9
-        case .tesoro: return 12
+        case .tierra: return 0.75
+        case .tosca: return 2.0
+        case .piedra: return 5.0
+        case .tesoro: return 60
         }
     }
 
@@ -71,17 +70,17 @@ enum CellKind: Int {
 enum Catalog {
     static let tools: [Tool] = [
         Tool(name: "Pala", image: "tool_pala", model: "tool_shovel",
-             radius: 1.3, capacity: 100, power: 1, price: 0),
+             radius: 1.4, capacity: 16, power: 1, price: 0),
         Tool(name: "Pala ancha", image: "tool_pala_ancha", model: "tool_shovel",
-             radius: 1.65, capacity: 220, power: 1, price: 400),
+             radius: 1.8, capacity: 35, power: 1, price: 400),
         Tool(name: "Pico y pala", image: "tool_pico", model: "tool_pickaxe",
-             radius: 1.95, capacity: 400, power: 2, price: 3_000),
+             radius: 2.1, capacity: 60, power: 2, price: 3_000),
         Tool(name: "Minicargadora", image: "tool_minicargadora", model: "machine_skidsteer",
-             radius: 2.4, capacity: 900, power: 3, price: 25_000),
+             radius: 2.6, capacity: 140, power: 3, price: 25_000),
         Tool(name: "Retroexcavadora", image: "tool_retro", model: "machine_backhoe",
-             radius: 3.0, capacity: 2_200, power: 5, price: 200_000),
+             radius: 3.2, capacity: 340, power: 5, price: 200_000),
         Tool(name: "Excavadora gigante", image: "tool_excavadora", model: "machine_excavator",
-             radius: 3.8, capacity: 5_500, power: 9, price: 1_600_000),
+             radius: 4.0, capacity: 850, power: 9, price: 1_600_000),
     ]
 
     private static let obraNames = [
@@ -98,7 +97,7 @@ enum Catalog {
         let cycle = i / obraNames.count
         let level = Double(i)
         let width = min(18 + k * 2 + cycle * 2, 28)
-        let layers = min(12 + k + cycle, 20)
+        let layers = min(6 + k + cycle, 12)
         let name = cycle == 0 ? obraNames[k] : "\(obraNames[k]) \(cycle + 1)"
         return Obra(
             name: name,

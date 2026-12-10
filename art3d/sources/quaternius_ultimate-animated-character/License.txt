@@ -1,0 +1,8 @@
+Ultimate Animated Character Pack (Nov 2019) - by Quaternius (quaternius.com)
+License: CC0 1.0 Universal (Public Domain) - https://creativecommons.org/publicdomain/zero/1.0/
+Official page: https://quaternius.com/packs/ultimatedanimatedcharacter.html  (states "CC0")
+Downloaded from the author's own upload on OpenGameArt (user "quaternius", license field: CC0):
+https://opengameart.org/content/animated-characters-pack
+  -> https://opengameart.org/sites/default/files/ultimate_animated_character_pack_by_quaternius.zip
+The zip itself contains no license file; this note records the license stated on both pages.
+File used: FBX/Worker_Male.fbx

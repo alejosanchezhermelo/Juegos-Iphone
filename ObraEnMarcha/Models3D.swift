@@ -127,10 +127,16 @@ enum ModelLibrary {
     private(set) static var fromBundle: [String: Bool] = [:]
 
     /// Tamaño objetivo (en bloques) y eje que se mide.
-    enum Fit { case height(Float), length(Float), maxDim(Float) }
+    /// `scale`: factor directo (los USDZ vienen en metros; en el juego 1 m ≈ 1,1 bloques).
+    enum Fit { case height(Float), length(Float), maxDim(Float), scale(Float) }
+    static let meters: Float = 1.1
 
-    /// Corrección de orientación de cada USDZ (radianes alrededor de Y) para cumplir las convenciones.
-    static var yawFix: [String: Float] = [:]
+    /// Corrección de orientación de cada USDZ (radianes alrededor de Y) para cumplir las convenciones
+    /// (ver art3d/MODELS.md: obreros y máquinas miran hacia +X; la retro cava hacia -X).
+    static var yawFix: [String: Float] = [
+        "worker": -.pi / 2, "worker_dig": -.pi / 2, "worker_idle": -.pi / 2, "worker_work": -.pi / 2,
+        "machine_skidsteer": -.pi / 2, "machine_excavator": -.pi / 2, "machine_backhoe": .pi / 2,
+    ]
 
     static func instance(_ name: String, fit: Fit) -> SCNNode {
         let proto: SCNNode
@@ -162,6 +168,9 @@ enum ModelLibrary {
               let scene = try? SCNScene(url: url, options: [.checkConsistency: false]) else { return nil }
         let holder = SCNNode()
         for c in scene.rootNode.childNodes { holder.addChildNode(c) }
+        for key in scene.rootNode.animationKeys {
+            if let p = scene.rootNode.animationPlayer(forKey: key) { holder.addAnimationPlayer(p, forKey: key) }
+        }
         var hasGeometry = false
         holder.enumerateHierarchy { n, _ in
             if n.geometry != nil { hasGeometry = true }
@@ -205,6 +214,7 @@ enum ModelLibrary {
         case .height(let h): s = h / max(size.y, 0.001)
         case .length(let l): s = l / max(max(size.x, size.z), 0.001)
         case .maxDim(let m): s = m / max(max(size.x, size.y, size.z), 0.001)
+        case .scale(let k): s = k
         }
         spin.scale = SCNVector3(s, s, s)
         let center = (lo + hi) * 0.5

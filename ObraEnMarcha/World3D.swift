@@ -38,16 +38,17 @@ final class GameWorld: NSObject {
     private let world = SCNNode()
     private let cameraNode = SCNNode()
     private let sun = SCNNode()
-    private var terrain: VoxelTerrain?
-    private let terrainMaterial = VoxelTerrain.makeMaterial()
+    private var terrain: HeightTerrain?
+    private let terrainMaterial = HeightTerrain.makeMaterial()
+    private var treasureNodes: [Int: SCNNode] = [:]
     private var envNode: SCNNode?
     private var groundPhysics = SCNNode()
     private var builtGeneration = -1
     private var link: CADisplayLink?
 
-    private var W: Int { game.gridW }
-    private var H: Int { game.gridH }
-    private var D: Int { game.gridD }
+    private var W: Int { game.lotW }
+    private var H: Int { game.lotH }
+    private var D: Int { game.lotD }
 
     // Cámara
     private var hudTop: CGFloat = 150
@@ -79,7 +80,14 @@ final class GameWorld: NSObject {
     private var machineRig: SCNNode?
     private var machineBody: SCNNode?
     private var machineArm: SCNNode?
-    private var machineArmRest: Float = 0.35
+    private var machineArmRest = simd_quatf(angle: 0, axis: SIMD3(1, 0, 0))
+    private var machineStick: SCNNode?
+    private var machineStickRest = simd_quatf(angle: 0, axis: SIMD3(1, 0, 0))
+    private var armAxis = SIMD3<Float>(1, 0, 0)
+    private var armSign: Float = 1
+    private var armStart: CFTimeInterval = -10
+    private var armDur: Double = 0.2
+    private var armAmp: Float = 0.4
     private var machineS: Float = 0
     private var machineGoalS: Float = 0
     private var machineLook = SIMD3<Float>(0, 0, 0)
@@ -89,6 +97,7 @@ final class GameWorld: NSObject {
     private var truckWheels: [(node: SCNNode, axis: SIMD3<Float>)] = []
     private var wheelRadius: Float = 0.6
     private let mound = SCNNode()
+    private var dumpLoad: SCNNode?
     private var moundBase = SIMD3<Float>(0, 0, 0)
     private var moundSize = SIMD3<Float>(1, 1, 1)
     private var truckPark = SIMD3<Float>(0, 0, 0)
@@ -99,14 +108,21 @@ final class GameWorld: NSObject {
     private var tripFill: Float?
 
     // Obreros
-    private var workerNodes: [(root: SCNNode, body: SCNNode, anchor: (Int, Int), animated: Bool)] = []
+    private struct WorkerRig {
+        let root: SCNNode
+        let body: SCNNode
+        let anchor: SIMD2<Float>
+        let inward: SIMD2<Float>
+        let animated: Bool
+    }
+    private var workerNodes: [WorkerRig] = []
     private var shownWorkers = -1
 
     // Efectos
     private let fxRoot = SCNNode()
     private var clodPool: [SCNNode] = []
     private var liveClods: [(node: SCNNode, death: CFTimeInterval)] = []
-    private var clodGeos: [SCNGeometry] = []
+    private var rockGeos: [[SCNGeometry]] = []
     private var emitters: [SCNNode] = []
     private var emitterIndex = 0
     private var dustSystems: [SCNParticleSystem] = []
@@ -124,10 +140,11 @@ final class GameWorld: NSObject {
     private var startTime: CFTimeInterval = 0
     private var everTouched = false
     private var demoTouch = false
-    private var comboBlocks = 0
+    private var comboVolume = 0.0
+    private var lastHardHint: CFTimeInterval = 0
     private var comboLevel = 0
     private var lastBreak: CFTimeInterval = 0
-    private var lastHit: VoxelHit?
+    private var lastHit: TerrainHit?
     private var lastProgressSave: CFTimeInterval = 0
 
     init(game: GameState) {
@@ -135,7 +152,7 @@ final class GameWorld: NSObject {
         view = GameSCNView(frame: CGRect(x: 0, y: 0, width: 393, height: 852))
         overlay = OverlayScene(size: CGSize(width: 393, height: 852))
         super.init()
-        if game.voxHP.isEmpty { game.generateGrid() }
+        if game.lotDepth.isEmpty { game.generateLot() }
         setupView()
         setupScene()
         rebuildLot()
@@ -185,7 +202,20 @@ final class GameWorld: NSObject {
         cam.fieldOfView = CGFloat(fovDeg)
         cam.zNear = 0.5
         cam.zFar = 500
-        cam.wantsHDR = false
+        // Postproceso: HDR con bloom suave, oclusión ambiental, más color y viñeta leve
+        cam.wantsHDR = true
+        cam.wantsExposureAdaptation = false
+        cam.exposureOffset = 0.15
+        cam.bloomIntensity = 0.3
+        cam.bloomThreshold = 0.88
+        cam.bloomBlurRadius = 10
+        cam.screenSpaceAmbientOcclusionIntensity = 0.85
+        cam.screenSpaceAmbientOcclusionRadius = 1.2
+        cam.screenSpaceAmbientOcclusionBias = 0.05
+        cam.saturation = 1.18
+        cam.contrast = 0.1
+        cam.vignettingIntensity = 0.25
+        cam.vignettingPower = 0.8
         cameraNode.camera = cam
         scene.rootNode.addChildNode(cameraNode)
         view.pointOfView = cameraNode
@@ -272,10 +302,11 @@ final class GameWorld: NSObject {
     private func rebuildLot() {
         builtGeneration = game.gridGeneration
         terrain?.root.removeFromParentNode()
-        let t = VoxelTerrain(game: game, material: terrainMaterial)
+        let t = HeightTerrain(game: game, material: terrainMaterial)
         terrain = t
         world.addChildNode(t.root)
         t.flush(now: 0, withPhysics: true)
+        buildTreasures()
 
         buildEnvironment()
         buildTruck()
@@ -294,6 +325,46 @@ final class GameWorld: NSObject {
         fitDirty = true
         cameraSnapped = false
         startTime = now
+    }
+
+    // MARK: Tesoros enterrados
+
+    private func buildTreasures() {
+        treasureNodes.values.forEach { $0.removeFromParentNode() }
+        treasureNodes = [:]
+        for (k, t) in game.treasures.enumerated() where !game.foundTreasures.contains(k) {
+            let size: Float = t.kind == 2 ? 3.4 : (t.kind == 1 ? 0.9 : 0.8)
+            let n = ModelLibrary.instance(t.model, fit: .maxDim(size))
+            let wrap = SCNNode()
+            wrap.addChildNode(n)
+            let hgt = ModelLibrary.bounds(of: n).map { $0.max.y - $0.min.y } ?? 0.5
+            wrap.simdPosition = SIMD3(t.x, -t.depth - hgt * 0.2, t.z)
+            wrap.simdEulerAngles = SIMD3(t.kind == 1 ? 1.0 : 0.15, t.yaw, t.kind == 1 ? 0.3 : 0)
+            world.addChildNode(wrap)
+            treasureNodes[k] = wrap
+        }
+    }
+
+    /// Revisa si el terreno ya bajó hasta algún tesoro cercano.
+    private func checkTreasures(near p: SIMD3<Float>, radius: Float) {
+        for (k, t) in game.treasures.enumerated() where !game.foundTreasures.contains(k) {
+            let dx = t.x - p.x, dz = t.z - p.z
+            guard dx * dx + dz * dz < (radius + 2.5) * (radius + 2.5) else { continue }
+            guard game.depthAt(x: t.x, z: t.z) >= t.depth - 0.1 else { continue }
+            game.foundTreasures.insert(k)
+            let amount = game.earnTreasure(t.value)
+            let pos = SIMD3<Float>(t.x, -t.depth, t.z)
+            popTreasure(k, at: pos, big: t.kind == 2)
+            Haptics.success()
+            shake(t.kind == 2 ? 0.45 : 0.3)
+            let title = t.kind == 2 ? "¡FÓSIL DE GLIPTODONTE!" : (t.kind == 1 ? "¡MONEDA ANTIGUA!" : "¡PEPITA DE ORO!")
+            let sp = screen(pos + SIMD3(0, 2.5, 0))
+            overlay.floatText(title, at: sp, color: Palette.gold, size: t.kind == 2 ? 24 : 22, rise: 70)
+            overlay.floatText("+" + Fmt.money(amount), at: CGPoint(x: sp.x, y: sp.y + 34), color: .white, size: 26, rise: 60)
+            overlay.flyCoins(from: sp, to: coinTarget, count: t.kind == 2 ? 12 : 6) { [weak self] in
+                self?.game.coinPulse += 1
+            }
+        }
     }
 
     // MARK: Ambiente (pasto, calle, casas, árboles, alambrado…)
@@ -353,30 +424,22 @@ final class GameWorld: NSObject {
         plane(Wf, Wf + apron, 0, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)
         plane(0, Wf, Df, Df + 0.8, y: 0.012, image: dirt, tile: 4, physics: false)
 
-        // Borde del lote: tablones de madera que marcan dónde se cava
-        let wood = Mat.color(0xD9A75E), wood2 = Mat.color(0xB9834A)
-        let t: CGFloat = 0.32
-        env.addChildNode(Prim.box(CGFloat(Wf) + 2 * t, 0.3, t, wood, chamfer: 0.06, at: SCNVector3(Wf / 2, 0.15, -Float(t) / 2)))
-        env.addChildNode(Prim.box(CGFloat(Wf) + 2 * t, 0.3, t, wood, chamfer: 0.06, at: SCNVector3(Wf / 2, 0.15, Df + Float(t) / 2)))
-        env.addChildNode(Prim.box(t, 0.3, CGFloat(Df), wood2, chamfer: 0.06, at: SCNVector3(-Float(t) / 2, 0.15, Df / 2)))
-        env.addChildNode(Prim.box(t, 0.3, CGFloat(Df), wood2, chamfer: 0.06, at: SCNVector3(Wf + Float(t) / 2, 0.15, Df / 2)))
-        let stake = Mat.color(0xFF7B1C)
-        for (cx, cz) in [(Float(-0.2), Float(-0.2)), (Wf + 0.2, -0.2), (-0.2, Df + 0.2), (Wf + 0.2, Df + 0.2)] {
-            env.addChildNode(Prim.box(0.3, 0.9, 0.3, stake, chamfer: 0.06, at: SCNVector3(cx, 0.45, cz)))
-        }
+        // Borde del lote: tablones de madera bajos que marcan dónde se cava
+        let wood = Mat.color(0xC99A5B), wood2 = Mat.color(0xB0834A)
+        let t: CGFloat = 0.3
+        env.addChildNode(Prim.box(CGFloat(Wf) + 2 * t, 0.22, t, wood, chamfer: 0.06, at: SCNVector3(Wf / 2, 0.11, -Float(t) / 2)))
+        env.addChildNode(Prim.box(CGFloat(Wf) + 2 * t, 0.22, t, wood, chamfer: 0.06, at: SCNVector3(Wf / 2, 0.11, Df + Float(t) / 2)))
+        env.addChildNode(Prim.box(t, 0.22, CGFloat(Df), wood2, chamfer: 0.06, at: SCNVector3(-Float(t) / 2, 0.11, Df / 2)))
+        env.addChildNode(Prim.box(t, 0.22, CGFloat(Df), wood2, chamfer: 0.06, at: SCNVector3(Wf + Float(t) / 2, 0.11, Df / 2)))
 
         // Vereda y calle adelante del lote
         let roadZ = Df + 6.2
-        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.16, 2.0, Mat.color(0xDCD4C2), chamfer: 0.02,
-                                  at: SCNVector3(Wf / 2, 0.06, Df + 1.9)))
-        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.24, 0.3, Mat.color(0xBFB8A8), chamfer: 0.03,
-                                  at: SCNVector3(Wf / 2, 0.08, Df + 3.0)))
-        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.1, 6.0, Mat.color(0x4E535C), chamfer: 0,
-                                  at: SCNVector3(Wf / 2, 0.0, roadZ)))
-        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.24, 0.3, Mat.color(0xBFB8A8), chamfer: 0.03,
-                                  at: SCNVector3(Wf / 2, 0.08, roadZ + 3.1)))
-        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.16, 2.0, Mat.color(0xDCD4C2), chamfer: 0.02,
-                                  at: SCNVector3(Wf / 2, 0.06, roadZ + 4.3)))
+        let curb = Mat.color(0xBFB8A8), walk = Mat.color(0xDCD4C2)
+        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.16, 2.0, walk, chamfer: 0.02, at: SCNVector3(Wf / 2, 0.06, Df + 1.9)))
+        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.24, 0.3, curb, chamfer: 0.03, at: SCNVector3(Wf / 2, 0.08, Df + 3.0)))
+        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.1, 6.0, Mat.color(0x4E535C), chamfer: 0, at: SCNVector3(Wf / 2, 0.0, roadZ)))
+        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.24, 0.3, curb, chamfer: 0.03, at: SCNVector3(Wf / 2, 0.08, roadZ + 3.1)))
+        env.addChildNode(Prim.box(CGFloat(Wf + 2 * far), 0.16, 2.0, walk, chamfer: 0.02, at: SCNVector3(Wf / 2, 0.06, roadZ + 4.3)))
         var x: Float = -far
         let dash = Mat.unlit(UIColor(hex: 0xF4E7B0), key: "dash")
         while x < Wf + far {
@@ -385,101 +448,69 @@ final class GameWorld: NSObject {
         }
         truckPark = SIMD3(Wf * 0.5 + 1, 0.05, roadZ - 1.3)
 
-        // Alambrado del obrador (atrás y a los costados)
-        var fx = yardX0 + 2
-        while fx <= yardX1 - 2 + 0.01 {
-            let f = ModelLibrary.instance("fence", fit: .length(4))
-            f.simdPosition = SIMD3(fx, 0, yardZ0)
-            env.addChildNode(f)
-            fx += 4
-        }
-        var fz = yardZ0 + 2
-        while fz <= Df - 1 {
-            for side in [yardX0, yardX1] {
-                let f = ModelLibrary.instance("fence", fit: .length(4))
-                f.simdPosition = SIMD3(side, 0, fz)
-                f.eulerAngles.y = .pi / 2
-                env.addChildNode(f)
-            }
-            fz += 4
-        }
-
-        // Casas del barrio (lejos del pozo, alrededor)
-        let houseNames = ["house_1", "house_2", "house_3"]
-        var k = 0
-        var hx: Float = -34
-        while hx < Wf + 36 {
-            let h = ModelLibrary.instance(houseNames[k % 3], fit: .height(Float(7.5 + Double(k % 2) * 1.3)))
-            h.simdPosition = SIMD3(hx, 0, yardZ0 - 10)
-            h.eulerAngles.y = Float(k % 2) * 0.08
-            env.addChildNode(h)
-            hx += 15
-            k += 1
-        }
-        for (i, z) in [Df * 0.1, Df * 0.75].enumerated() {
-            let a = ModelLibrary.instance(houseNames[(i + 1) % 3], fit: .height(7.5))
-            a.simdPosition = SIMD3(yardX0 - 12, 0, z)
-            a.eulerAngles.y = .pi / 2
-            env.addChildNode(a)
-            let b = ModelLibrary.instance(houseNames[(i + 2) % 3], fit: .height(8))
-            b.simdPosition = SIMD3(yardX1 + 12, 0, z + 3)
-            b.eulerAngles.y = -.pi / 2
-            env.addChildNode(b)
-        }
-        for (i, hx2) in [Wf * 0.5 - 30, Wf * 0.5 - 15, Wf * 0.5, Wf * 0.5 + 15, Wf * 0.5 + 30].enumerated() {
-            let h = ModelLibrary.instance(houseNames[i % 3], fit: .height(7.5))
-            h.simdPosition = SIMD3(hx2, 0, roadZ + 13)
-            h.eulerAngles.y = .pi
-            env.addChildNode(h)
-        }
-
-        // Árboles y arbustos
-        var rng = SeededRNG(seed: UInt64(W * 31 + D))
-        var trees: [(Float, Float)] = [
-            (yardX0 - 4, yardZ0 - 3), (yardX1 + 4, yardZ0 - 4), (Wf * 0.5 - 8, yardZ0 - 5), (Wf * 0.5 + 7, yardZ0 - 4),
-            (yardX0 - 5, Df * 0.45), (yardX1 + 5, Df * 0.5), (yardX0 - 3, Df + 1.5), (yardX1 + 3, Df + 1.2),
-            (-30, yardZ0 - 7), (Wf + 30, yardZ0 - 7), (Wf * 0.5 - 9, roadZ + 6.5), (Wf * 0.5 + 9, roadZ + 6.5),
-            (yardX0 - 16, yardZ0 - 2), (yardX1 + 16, yardZ0 - 1), (yardX0 - 7, Df + 1.6), (yardX1 + 8, Df + 1.4),
-        ]
-        for _ in 0..<4 {
-            trees.append((Float.random(in: -60 ... -18, using: &rng), Float.random(in: -50...Df, using: &rng)))
-            trees.append((Float.random(in: (Wf + 18)...(Wf + 60), using: &rng), Float.random(in: -50...Df, using: &rng)))
-        }
-        for (i, t) in trees.enumerated() {
-            let tr = ModelLibrary.instance("tree_\(i % 3 + 1)", fit: .height(6.5))
-            tr.simdPosition = SIMD3(t.0, 0, t.1)
-            let sc = Float.random(in: 0.8...1.25, using: &rng)
-            tr.scale = SCNVector3(sc, sc, sc)
-            tr.eulerAngles.y = Float(i) * 1.7
-            env.addChildNode(tr)
-        }
-        for i in 0..<10 {
-            let b = ModelLibrary.instance("bush", fit: .height(1.3))
-            let side = i % 2 == 0 ? yardX0 - 1.2 : yardX1 + 1.2
-            b.simdPosition = SIMD3(side, 0, yardZ0 + 3 + Float(i / 2) * (Df + 6) / 5)
-            b.eulerAngles.y = Float(i) * 2.1
-            env.addChildNode(b)
-        }
-
-        // Obrador: casilla, baño químico, tanque, ladrillos, arena, caños, conos, carretilla
         func put(_ name: String, _ fit: ModelLibrary.Fit, _ px: Float, _ pz: Float, yaw: Float = 0) {
             let n = ModelLibrary.instance(name, fit: fit)
             n.simdPosition = SIMD3(px, 0, pz)
             n.eulerAngles.y = yaw
             env.addChildNode(n)
         }
-        put("site_office", .length(6), yardX1 - 4.2, yardZ0 + 2.0)
-        put("toilet", .height(2.3), yardX0 + 1.4, yardZ0 + 1.4, yaw: 0.3)
-        put("toilet", .height(2.3), yardX0 + 2.8, yardZ0 + 1.3, yaw: 0.1)
-        put("water_tank", .height(7), yardX0 + 2.0, Df * 0.3)
-        put("bricks", .length(2.2), yardX1 - 1.8, Df - 2.5, yaw: 0.2)
-        put("bricks", .length(2.2), yardX1 - 1.8, Df - 5.2, yaw: 0.5)
-        put("sand", .length(4), yardX1 - 2.2, Df * 0.32)
-        put("pipes", .length(4), yardX0 + 1.8, Df - 3.5)
-        put("wheelbarrow", .length(2.0), -4.6, Df + 0.2, yaw: 0.7)
-        for cx in [-1.4, Wf + 1.4, truckPark.x - 6, truckPark.x + 6] {
-            put("cone", .height(1.0), cx, Df + 1.6)
+        let m = ModelLibrary.meters
+
+        // Alambrado olímpico continuo (atrás y a los costados del obrador)
+        let fenceLen: Float = 3.12 * m
+        var fx = yardX0 + fenceLen / 2
+        while fx < yardX1 {
+            put("fence", .scale(m), fx, yardZ0)
+            fx += fenceLen
         }
+        var fz = yardZ0 + fenceLen / 2
+        while fz < Df - 1 {
+            put("fence", .scale(m), yardX0, fz, yaw: .pi / 2)
+            put("fence", .scale(m), yardX1, fz, yaw: .pi / 2)
+            fz += fenceLen
+        }
+
+        // Barrio: una fila de casas detrás del alambrado, algunas a los costados y enfrente
+        let houseNames = ["house_1", "house_2", "house_3"]
+        var k = 0
+        var hx: Float = -26
+        while hx < Wf + 28 {
+            put(houseNames[k % 3], .scale(m), hx, yardZ0 - 9, yaw: 0)
+            hx += 14
+            k += 1
+        }
+        put("house_2", .scale(m), yardX0 - 10, Df * 0.25, yaw: .pi / 2)
+        put("house_3", .scale(m), yardX1 + 10, Df * 0.3, yaw: -.pi / 2)
+        put("house_1", .scale(m), yardX0 - 10, Df * 0.85, yaw: .pi / 2)
+        put("house_2", .scale(m), yardX1 + 10, Df * 0.9, yaw: -.pi / 2)
+        for (i, hx2) in [Wf * 0.5 - 14, Wf * 0.5, Wf * 0.5 + 14].enumerated() {
+            put(houseNames[(i + 1) % 3], .scale(m), hx2, roadZ + 13, yaw: .pi)
+        }
+        // Árboles: pocos y bien puestos
+        let trees: [(String, Float, Float)] = [
+            ("tree_1", yardX0 - 3.5, yardZ0 - 2), ("tree_2", Wf * 0.5 - 7, yardZ0 - 4), ("tree_1", yardX1 + 3.5, yardZ0 - 3),
+            ("tree_3", Wf * 0.5 + 7.5, yardZ0 - 4.5), ("tree_1", yardX0 - 4, Df * 0.55), ("tree_2", yardX1 + 4, Df * 0.6),
+            ("tree_1", yardX0 - 2.5, Df + 1.5), ("tree_3", yardX1 + 2.8, Df + 1.2),
+        ]
+        for (i, t) in trees.enumerated() {
+            put(t.0, .scale(m * (0.9 + 0.08 * Float(i % 3))), t.1, t.2, yaw: Float(i) * 1.7)
+        }
+
+        // Obrador: tanque elevado, ladrillos, conos, carretilla y una pila de tierra
+        put("water_tank", .scale(m), yardX0 + 2.2, yardZ0 + 2.2)
+        put("bricks", .scale(m * 1.3), yardX1 - 2.0, Df - 2.5, yaw: 0.2)
+        put("bricks", .scale(m * 1.3), yardX1 - 2.0, Df - 4.3, yaw: -0.15)
+        put("bricks", .scale(m * 1.3), yardX1 - 3.5, Df - 3.3, yaw: 0.5)
+        for cx in [-0.8, Wf + 0.8, truckPark.x - 6, truckPark.x + 6] {
+            put("cone", .scale(m * 1.3), cx, Df + 1.6)
+        }
+        put("cone", .scale(m * 1.3), -1.2, -1.2)
+        put("cone", .scale(m * 1.3), Wf + 1.2, -1.2)
+        put("wheelbarrow", .scale(m), -3.6, Df - 1.2, yaw: 0.6)
+        let pile = SCNNode(geometry: Self.heapGeometry())
+        pile.simdPosition = SIMD3(yardX0 + 2.6, -0.05, Df * 0.55)
+        pile.scale = SCNVector3(2.4, 1.6, 2.0)
+        env.addChildNode(pile)
 
         holder.addChildNode(ground)
         holder.addChildNode(MeshMerge.merge(env))
@@ -515,7 +546,7 @@ final class GameWorld: NSObject {
     private func buildTruck() {
         truckRig.childNodes.forEach { $0.removeFromParentNode() }
         truckWheels = []
-        let model = ModelLibrary.instance("truck", fit: .length(7.6))
+        let model = ModelLibrary.instance("truck", fit: .scale(ModelLibrary.meters))
         truckRig.addChildNode(model)
         truckRig.simdPosition = truckPark
         truckX = truckPark.x
@@ -557,6 +588,9 @@ final class GameWorld: NSObject {
         } else {
             truckRig.addChildNode(mound)
         }
+        // El camión de verdad trae su propia carga ("dump_load"): se usa esa y se esconde la pila procedural
+        dumpLoad = model.childNode(withName: "dump_load", recursively: true)
+        if dumpLoad != nil { mound.removeFromParentNode() }
         shownFill = -1
     }
 
@@ -655,9 +689,15 @@ final class GameWorld: NSObject {
         let target = tripFill ?? Float(min(1, Double(game.load) / Double(max(game.capacity, 1))))
         if abs(shownFill - target) > 0.002 {
             shownFill = shownFill < 0 ? target : shownFill + (target - shownFill) * min(1, dt * 8)
-            mound.isHidden = shownFill < 0.01
             let f = max(0.03, shownFill)
-            mound.scale = SCNVector3(moundSize.x, moundSize.y * f, moundSize.z)
+            if let load = dumpLoad {
+                load.isHidden = shownFill < 0.01
+                let w = 0.72 + 0.28 * min(1, f * 1.5)
+                load.scale = SCNVector3(w, f, w)
+            } else {
+                mound.isHidden = shownFill < 0.01
+                mound.scale = SCNVector3(moundSize.x, moundSize.y * f, moundSize.z)
+            }
         }
     }
 
@@ -680,8 +720,8 @@ final class GameWorld: NSObject {
         }
 
         if tool.isMachine {
-            let size: Float = game.toolIndex >= 5 ? 9 : (game.toolIndex == 4 ? 7.5 : 5)
-            let m = ModelLibrary.instance(tool.model, fit: .length(size))
+            let k: Float = game.toolIndex >= 5 ? 1.2 : (game.toolIndex == 4 ? 1.15 : 1.4)
+            let m = ModelLibrary.instance(tool.model, fit: .scale(ModelLibrary.meters * k))
             let rig = SCNNode()
             let body = SCNNode()
             body.addChildNode(m)
@@ -690,13 +730,23 @@ final class GameWorld: NSObject {
             machineRig = rig
             machineBody = body
             machineArm = m.childNode(withName: "arm", recursively: true)
-            machineArmRest = Float(machineArm?.eulerAngles.x ?? 0)
+            machineStick = machineArm?.childNode(withName: "stick", recursively: true)
+            machineArmRest = machineArm?.simdOrientation ?? machineArmRest
+            machineStickRest = machineStick?.simdOrientation ?? machineStickRest
+            // Los USDZ tienen el brazo a lo largo de X (gira en Z); el de reemplazo, a lo largo de Z (gira en X)
+            if ModelLibrary.fromBundle[tool.model] == true {
+                armAxis = SIMD3(0, 0, 1)
+                armSign = tool.model == "machine_backhoe" ? 1 : -1
+            } else {
+                armAxis = SIMD3(1, 0, 0)
+                armSign = 1
+            }
             machineS = perimeterLength * 0.5
             machineGoalS = machineS
             machineLook = SIMD3(Float(W) / 2, -2, Float(D) / 2)
             placeMachine(dt: 1)
         } else {
-            let m = ModelLibrary.instance(tool.model, fit: .height(game.toolIndex == 1 ? 2.6 : 2.2))
+            let m = ModelLibrary.instance(tool.model, fit: .height(game.toolIndex == 1 ? 2.6 : 2.3))
             toolModel = m
             toolPivot.addChildNode(m)
             if tool.model == "tool_pickaxe" {
@@ -704,7 +754,7 @@ final class GameWorld: NSObject {
                 toolPivot.simdPosition = SIMD3(0, 0.7, 1.9)
                 toolPivot.simdEulerAngles = SIMD3(0.2, 0, 0)
             } else {
-                let h: Float = game.toolIndex == 1 ? 2.6 : 2.2
+                let h: Float = game.toolIndex == 1 ? 2.6 : 2.3
                 m.simdPosition = SIMD3(0, -h, 0)
                 toolPivot.simdPosition = SIMD3(0, 1.6, 1.15)
                 toolPivot.simdEulerAngles = SIMD3(0.62, 0, 0)
@@ -767,18 +817,11 @@ final class GameWorld: NSObject {
         machineLook = p
         machineGoalS = nearestPerimeterS(to: p)
         let dur = max(0.08, min(0.2, game.digInterval * 0.9))
-        if let arm = machineArm {
+        if machineArm != nil {
             let horiz = simd_length(SIMD2(p.x - rig.simdPosition.x, p.z - rig.simdPosition.z))
-            let drop = 2.5 - p.y
-            let target = max(0.15, min(1.3, atan2(drop, max(horiz, 1)) + 0.1))
-            arm.removeAction(forKey: "dig")
-            let down = SCNAction.rotateTo(x: CGFloat(target), y: CGFloat(arm.eulerAngles.y),
-                                          z: CGFloat(arm.eulerAngles.z), duration: dur * 0.45)
-            down.timingMode = .easeIn
-            let up = SCNAction.rotateTo(x: CGFloat(machineArmRest - 0.1), y: CGFloat(arm.eulerAngles.y),
-                                        z: CGFloat(arm.eulerAngles.z), duration: dur * 0.55)
-            up.timingMode = .easeOut
-            arm.runAction(.sequence([down, up]), forKey: "dig")
+            armAmp = 0.3 + 0.35 * min(1, max(0, -p.y) / 6) + 0.1 * min(1, horiz / 10)
+            armStart = now
+            armDur = dur * 1.6
         }
         // Todo el equipo "empuja" un poco hacia el punto
         body.removeAction(forKey: "dig")
@@ -787,6 +830,25 @@ final class GameWorld: NSObject {
         let back = SCNAction.group([.move(to: SCNVector3Zero, duration: dur * 0.6),
                                     .rotateTo(x: 0, y: 0, z: 0, duration: dur * 0.6)])
         body.runAction(.sequence([lunge, back]), forKey: "dig")
+    }
+
+    /// Brazo y balde de la máquina: baja hacia el punto y vuelve (cuadro a cuadro).
+    private func updateMachineArm() {
+        guard let arm = machineArm else { return }
+        let t = Float((now - armStart) / armDur)
+        var a: Float = 0
+        if t < 0.45 {
+            let k = t / 0.45
+            a = armAmp * k * k
+        } else if t < 1 {
+            let k = (t - 0.45) / 0.55
+            a = armAmp * (1 - k) - 0.12 * sin(k * .pi)
+        }
+        let q = simd_quatf(angle: a * armSign, axis: armAxis)
+        arm.simdOrientation = q * machineArmRest
+        if let stick = machineStick {
+            stick.simdOrientation = simd_quatf(angle: -a * armSign * 0.6, axis: armAxis) * machineStickRest
+        }
     }
 
     private func animateHandTool() {
@@ -812,39 +874,43 @@ final class GameWorld: NSObject {
         workerNodes.forEach { $0.root.removeFromParentNode() }
         workerNodes = []
         let Wf = Float(W), Df = Float(D)
-        let spots: [(SIMD3<Float>, Float, (Int, Int))] = [
-            (SIMD3(-1.0, 0, Df * 0.32), .pi / 2, (0, Int(Df * 0.32))),
-            (SIMD3(Wf * 0.3, 0, -1.0), 0, (Int(Wf * 0.3), 0)),
-            (SIMD3(Wf + 1.0, 0, Df * 0.4), -.pi / 2, (W - 1, Int(Df * 0.4))),
-            (SIMD3(Wf * 0.72, 0, -1.0), 0, (Int(Wf * 0.72), 0)),
-            (SIMD3(-1.0, 0, Df * 0.7), .pi / 2, (0, Int(Df * 0.7))),
-            (SIMD3(Wf + 1.0, 0, Df * 0.78), -.pi / 2, (W - 1, Int(Df * 0.78))),
-            (SIMD3(Wf * 0.12, 0, Df + 1.0), .pi, (Int(Wf * 0.12), D - 1)),
-            (SIMD3(Wf * 0.88, 0, Df + 1.0), .pi, (Int(Wf * 0.88), D - 1)),
+        // (posición en el borde, mirada, punto donde cava, dirección hacia adentro)
+        let spots: [(SIMD3<Float>, Float, SIMD2<Float>, SIMD2<Float>)] = [
+            (SIMD3(-0.9, 0, Df * 0.34), .pi / 2, SIMD2(1.2, Df * 0.34), SIMD2(1, 0)),
+            (SIMD3(Wf * 0.3, 0, -0.9), 0, SIMD2(Wf * 0.3, 1.2), SIMD2(0, 1)),
+            (SIMD3(Wf + 0.9, 0, Df * 0.42), -.pi / 2, SIMD2(Wf - 1.2, Df * 0.42), SIMD2(-1, 0)),
+            (SIMD3(Wf * 0.7, 0, -0.9), 0, SIMD2(Wf * 0.7, 1.2), SIMD2(0, 1)),
+            (SIMD3(-0.9, 0, Df * 0.72), .pi / 2, SIMD2(1.2, Df * 0.72), SIMD2(1, 0)),
+            (SIMD3(Wf + 0.9, 0, Df * 0.8), -.pi / 2, SIMD2(Wf - 1.2, Df * 0.8), SIMD2(-1, 0)),
+            (SIMD3(Wf * 0.12, 0, -0.9), 0, SIMD2(Wf * 0.12, 1.2), SIMD2(0, 1)),
+            (SIMD3(Wf * 0.88, 0, -0.9), 0, SIMD2(Wf * 0.88, 1.2), SIMD2(0, 1)),
         ]
         for i in 0..<n {
-            let (pos, yaw, anchor) = spots[i]
+            let (pos, yaw, anchor, inward) = spots[i]
             let root = SCNNode()
             root.simdPosition = pos
             root.eulerAngles.y = yaw
             let body = SCNNode()
             root.addChildNode(body)
-            var model = ModelLibrary.instance("worker", fit: .height(2.4))
+            let model = ModelLibrary.instance("worker_dig", fit: .height(2.2))
             var animated = false
             model.enumerateHierarchy { node, _ in
                 for key in node.animationKeys {
-                    if let player = node.animationPlayer(forKey: key) {
-                        player.animation.repeatCount = .greatestFiniteMagnitude
-                        player.speed = CGFloat(0.9 + 0.05 * Double(i))
-                        player.play()
-                        animated = true
-                    }
+                    guard let player = node.animationPlayer(forKey: key),
+                          let anim = player.animation.copy() as? SCNAnimation else { continue }
+                    anim.repeatCount = .greatestFiniteMagnitude
+                    anim.timeOffset = 0.37 * Double(i)
+                    let p2 = SCNAnimationPlayer(animation: anim)
+                    p2.speed = CGFloat(0.92 + 0.04 * Double(i % 4))
+                    node.removeAnimation(forKey: key)
+                    node.addAnimationPlayer(p2, forKey: key)
+                    p2.play()
+                    animated = true
                 }
             }
-            if !animated { model = MeshMerge.merge(model) }
-            body.addChildNode(model)
+            body.addChildNode(animated ? model : MeshMerge.merge(model))
             if !animated {
-                // Pala en las manos
+                // Reemplazo procedural: pala en las manos y vaivén por código
                 let shovel = ModelLibrary.instance("tool_shovel", fit: .height(1.9))
                 shovel.simdPosition = SIMD3(0.35, 0.05, 0.75)
                 shovel.simdEulerAngles = SIMD3(0.35, 0, -0.1)
@@ -854,11 +920,11 @@ final class GameWorld: NSObject {
                                                                     .rotateTo(x: 0, y: 0, z: -0.03, duration: 0.9)]))]))
             }
             world.addChildNode(root)
-            workerNodes.append((root, body, anchor, animated))
+            workerNodes.append(WorkerRig(root: root, body: body, anchor: anchor, inward: inward, animated: animated))
         }
     }
 
-    private func animateWorkerDig(_ w: (root: SCNNode, body: SCNNode, anchor: (Int, Int), animated: Bool)) {
+    private func animateWorkerDig(_ w: WorkerRig) {
         guard !w.animated else { return }
         w.body.removeAction(forKey: "dig")
         let down = SCNAction.rotateTo(x: 0.42, y: 0, z: 0, duration: 0.14)
@@ -871,28 +937,85 @@ final class GameWorld: NSObject {
 
     // MARK: Efectos (terrones físicos, polvo, chispas, destellos)
 
-    private func setupEffects() {
-        let colors: [UInt32] = [0x8A5A33, 0xC9A66B, 0x7C828C, 0xFFD23F]
-        let images = ["block_tierra_1", "block_tosca_1", "block_piedra_1", "block_tesoro_1"]
-        for (i, c) in colors.enumerated() {
-            let g = SCNBox(width: 0.38, height: 0.38, length: 0.38, chamferRadius: 0.07)
-            g.chamferSegmentCount = 1
-            let m = SCNMaterial()
-            m.lightingModel = .lambert
-            m.diffuse.contents = Art.image(images[i]) ?? UIColor(hex: c)
-            g.materials = [m]
-            clodGeos.append(g)
+    /// Piedra/terrón low-poly: icosaedro subdividido, deformado con ruido y con caras planas.
+    private static func makeRock(radius: Float, seed: UInt64, squash: Float, material: SCNMaterial) -> SCNGeometry {
+        var rng = seed &* 6364136223846793005 &+ 1442695040888963407
+        func rnd() -> Float {
+            rng = rng &* 6364136223846793005 &+ 1442695040888963407
+            return Float((rng >> 33) & 0xFFFFFF) / Float(0xFFFFFF)
         }
+        let t: Float = (1 + sqrt(5)) / 2
+        var v: [SIMD3<Float>] = [
+            SIMD3(-1, t, 0), SIMD3(1, t, 0), SIMD3(-1, -t, 0), SIMD3(1, -t, 0),
+            SIMD3(0, -1, t), SIMD3(0, 1, t), SIMD3(0, -1, -t), SIMD3(0, 1, -t),
+            SIMD3(t, 0, -1), SIMD3(t, 0, 1), SIMD3(-t, 0, -1), SIMD3(-t, 0, 1),
+        ].map { simd_normalize($0) }
+        var f: [(Int, Int, Int)] = [
+            (0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2),
+            (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5),
+            (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1),
+        ]
+        var mid: [Int: Int] = [:]
+        func midpoint(_ a: Int, _ b: Int) -> Int {
+            let key = min(a, b) * 1000 + max(a, b)
+            if let m = mid[key] { return m }
+            v.append(simd_normalize((v[a] + v[b]) * 0.5))
+            mid[key] = v.count - 1
+            return v.count - 1
+        }
+        var nf: [(Int, Int, Int)] = []
+        for (a, b, c) in f {
+            let ab = midpoint(a, b), bc = midpoint(b, c), ca = midpoint(c, a)
+            nf += [(a, ab, ca), (b, bc, ab), (c, ca, bc), (ab, bc, ca)]
+        }
+        f = nf
+        // Deformación: escala general irregular + bultos por vértice
+        let stretch = SIMD3<Float>(1 + 0.25 * rnd(), squash * (0.8 + 0.2 * rnd()), 1 + 0.25 * rnd())
+        v = v.map { p in p * stretch * (0.82 + 0.3 * rnd()) * radius }
+        var pos: [SIMD3<Float>] = []
+        var nor: [SIMD3<Float>] = []
+        pos.reserveCapacity(f.count * 3)
+        for (a, b, c) in f {
+            let n = simd_normalize(simd_cross(v[b] - v[a], v[c] - v[a]))
+            pos += [v[a], v[b], v[c]]
+            nor += [n, n, n]
+        }
+        let idx = (0..<Int32(pos.count)).map { $0 }
+        let g = SCNGeometry(sources: [MeshMerge.source(pos.flatMap { [$0.x, $0.y, $0.z] }, .vertex, 3),
+                                     MeshMerge.source(nor.flatMap { [$0.x, $0.y, $0.z] }, .normal, 3)],
+                            elements: [SCNGeometryElement(indices: idx, primitiveType: .triangles)])
+        g.materials = [material]
+        return g
+    }
+
+    private func setupEffects() {
+        let colors: [UInt32] = [0x8A5A33, 0xC9A66B, 0x8E939B, 0xFFD23F]
+        for (i, c) in colors.enumerated() {
+            let m = SCNMaterial()
+            m.lightingModel = i == 3 ? .physicallyBased : .lambert
+            m.diffuse.contents = UIColor(hex: c)
+            if i == 3 {
+                m.metalness.contents = 0.6
+                m.roughness.contents = 0.35
+            }
+            var list: [SCNGeometry] = []
+            for k in 0..<3 {
+                list.append(Self.makeRock(radius: i == 2 ? 0.24 : 0.2, seed: UInt64(i * 7 + k + 1),
+                                          squash: i == 2 ? 0.8 : 0.7, material: m))
+            }
+            rockGeos.append(list)
+        }
+        let shape = SCNPhysicsShape(geometry: SCNSphere(radius: 0.18), options: nil)
         for _ in 0..<70 {
-            let n = SCNNode(geometry: clodGeos[0])
+            let n = SCNNode(geometry: rockGeos[0][0])
             n.castsShadow = false
-            let body = SCNPhysicsBody(type: .dynamic, shape: SCNPhysicsShape(geometry: SCNBox(width: 0.38, height: 0.38, length: 0.38, chamferRadius: 0), options: nil))
+            let body = SCNPhysicsBody(type: .dynamic, shape: shape)
             body.mass = 0.3
-            body.restitution = 0.25
-            body.friction = 0.8
-            body.rollingFriction = 0.3
+            body.restitution = 0.2
+            body.friction = 0.9
+            body.rollingFriction = 0.4
             body.damping = 0.05
-            body.angularDamping = 0.3
+            body.angularDamping = 0.4
             body.categoryBitMask = 2
             body.collisionBitMask = 1
             body.contactTestBitMask = 0
@@ -1001,7 +1124,8 @@ final class GameWorld: NSObject {
 
     private func spawnClod(at p: SIMD3<Float>, kind: CellKind, velocity v: SIMD3<Float>) {
         guard let n = clodPool.popLast() else { return }
-        n.geometry = clodGeos[kind.rawValue]
+        let set = rockGeos[kind.rawValue]
+        n.geometry = set[Int.random(in: 0..<set.count)]
         n.removeAllActions()
         n.opacity = 1
         let s = Float.random(in: 0.7...1.3)
@@ -1044,20 +1168,26 @@ final class GameWorld: NSObject {
         }
     }
 
-    private func popTreasure(at p: SIMD3<Float>) {
-        let name = Bool.random() ? "gold_nugget" : "relic_coin"
-        let n = ModelLibrary.instance(name, fit: .maxDim(1.3))
-        n.simdPosition = p
-        n.scale = SCNVector3(0.01, 0.01, 0.01)
-        world.addChildNode(n)
-        let rise = SCNAction.moveBy(x: 0, y: 3.2, z: 0, duration: 0.7)
+    private func popTreasure(_ k: Int, at p: SIMD3<Float>, big: Bool) {
+        guard let n = treasureNodes.removeValue(forKey: k) else {
+            burst(goldSystem, at: p + SIMD3(0, 0.6, 0))
+            return
+        }
+        n.removeAllActions()
+        let rise = SCNAction.moveBy(x: 0, y: big ? 3.0 : 3.4, z: 0, duration: big ? 1.0 : 0.7)
         rise.timingMode = .easeOut
+        let spin = SCNAction.rotateBy(x: 0, y: .pi * (big ? 2 : 4), z: 0, duration: big ? 1.6 : 1.1)
+        let grow = SCNAction.scale(to: big ? 1.15 : 1.6, duration: 0.25)
         n.runAction(.sequence([
-            .group([.scale(to: 1.3, duration: 0.2), rise, .rotateBy(x: 0, y: .pi * 4, z: 0, duration: 1.1)]),
+            .group([grow, rise, spin]),
+            .wait(duration: big ? 0.6 : 0.1),
             .group([.scale(to: 0.01, duration: 0.3), .fadeOut(duration: 0.3)]),
         ]))
-        liveProps.append((n, now + 1.5))
+        liveProps.append((n, now + (big ? 2.6 : 1.6)))
         burst(goldSystem, at: p + SIMD3(0, 0.6, 0))
+        if big {
+            burst(dustSystems[CellKind.tosca.rawValue], at: p + SIMD3(0, 0.5, 0))
+        }
     }
 
     private func shake(_ amount: Float) {
@@ -1169,13 +1299,14 @@ final class GameWorld: NSObject {
         terrain?.flush(now: t, withPhysics: true)
         updateTruck(dt: dt)
         placeMachine(dt: dt)
+        updateMachineArm()
         updateEffects()
         updateCamera(dt: dt)
 
         // Fin del combo
         if comboLevel > 0 && t - lastBreak > 1.0 {
             comboLevel = 0
-            comboBlocks = 0
+            comboVolume = 0
             overlay.hideCombo()
         }
         // Ayuda inicial
@@ -1290,19 +1421,6 @@ final class GameWorld: NSObject {
 
     // MARK: Excavar
 
-    private func isExposed(_ x: Int, _ y: Int, _ z: Int) -> Bool {
-        if y == 0 { return true }
-        let hp = game.voxHP
-        let W = self.W, D = self.D, H = self.H
-        @inline(__always) func air(_ x: Int, _ y: Int, _ z: Int) -> Bool {
-            if y < 0 { return true }
-            if y >= H || x < 0 || z < 0 || x >= W || z >= D { return false }
-            return hp[(y * D + z) * W + x] == 0
-        }
-        return air(x, y - 1, z) || air(x, y + 1, z) || air(x - 1, y, z) || air(x + 1, y, z)
-            || air(x, y, z - 1) || air(x, y, z + 1)
-    }
-
     private func digAt(screen p: CGPoint) {
         guard let terrain = terrain else { return }
         let (o, d) = ray(at: p)
@@ -1320,7 +1438,7 @@ final class GameWorld: NSObject {
         } else {
             cursorRing.simdOrientation = simd_quatf(from: up, to: n)
         }
-        cursorRing.opacity = 1
+        cursorRing.opacity = 0.55
         if machineRig == nil {
             toolRig.simdPosition = hit.point
             toolRig.simdEulerAngles = SIMD3(0, curYaw, 0)
@@ -1329,101 +1447,62 @@ final class GameWorld: NSObject {
         } else {
             animateMachineDig(at: hit.point)
         }
-        guard hit.y >= 0 else { return }   // tocó el fondo del pozo
         if game.isFull {
             showFullHint()
             return
         }
 
         let tool = game.tool
-        let r = tool.radius + 0.2
-        let c = hit.point - hit.normal * 0.4
-        let W = self.W, H = self.H, D = self.D
-        let y0 = max(0, Int(floor(-(c.y + r)))), y1 = min(H - 1, Int(floor(-(c.y - r))))
-        let x0 = max(0, Int(floor(c.x - r))), x1 = min(W - 1, Int(floor(c.x + r)))
-        let z0 = max(0, Int(floor(c.z - r))), z1 = min(D - 1, Int(floor(c.z + r)))
-        guard y0 <= y1, x0 <= x1, z0 <= z1 else { return }
-        var targets: [(Int, Int, Int, Float)] = []
-        for y in y0...y1 {
-            for z in z0...z1 {
-                for x in x0...x1 {
-                    let i = game.voxIndex(x, y, z)
-                    guard game.voxHP[i] > 0 else { continue }
-                    let ctr = SIMD3<Float>(Float(x) + 0.5, -Float(y) - 0.5, Float(z) + 0.5)
-                    let dd = simd_length_squared(ctr - c)
-                    guard dd <= r * r, isExposed(x, y, z) else { continue }
-                    targets.append((x, y, z, dd))
-                }
-            }
-        }
-        targets.sort { $0.3 < $1.3 }
-
-        var broke = 0
-        var brokenKinds = [Int](repeating: 0, count: 4)
-        var hitHard = false, hitStone = false
-        var treasure: SIMD3<Float>?
-        var clods = 0
-        for (x, y, z, _) in targets {
-            if game.isFull { break }
-            let i = game.voxIndex(x, y, z)
-            let kind = CellKind(rawValue: Int(game.voxKind[i])) ?? .tierra
-            let hp = Int(game.voxHP[i]) - tool.power
-            let ctr = SIMD3<Float>(Float(x) + 0.5, -Float(y) - 0.5, Float(z) + 0.5)
-            if hp <= 0 {
-                game.voxHP[i] = 0
-                game.remainingBlocks -= 1
-                game.addLoad(value: kind.value(depth: Double(y) / Double(max(H - 1, 1))))
-                broke += 1
-                brokenKinds[kind.rawValue] += 1
-                if kind == .tesoro { treasure = ctr }
-                if clods < 3 {
-                    clods += 1
-                    let out = hit.normal * 3 + SIMD3(Float.random(in: -2.5...2.5), Float.random(in: 4...7.5),
-                                                     Float.random(in: -2.5...2.5))
-                    spawnClod(at: ctr + hit.normal * 0.3, kind: kind, velocity: out)
-                }
-            } else {
-                game.voxHP[i] = UInt8(hp)
-                hitHard = true
-                if kind == .piedra { hitStone = true }
-            }
-            terrain.markDirty(x: x, y: y, z: z)
-        }
-
-        let fxPoint = hit.point + hit.normal * 0.2
-        if broke > 0 {
+        let amount = 0.42 + 0.06 * Float(game.toolIndex)
+        let res = terrain.dig(at: hit.point, radius: tool.radius, amount: amount, power: tool.power)
+        let fxPoint = hit.point + hit.normal * 0.25
+        if res.total > 0.004 {
+            game.addVolume(res.total, value: res.value)
             Haptics.tap()
-            let main = brokenKinds.enumerated().max { $0.element < $1.element }?.offset ?? 0
-            burst(dustSystems[main], at: fxPoint)
-            if brokenKinds[CellKind.piedra.rawValue] > 0 {
-                shake(0.12)
-                burst(sparkSystem, at: fxPoint)
+            let main = res.mainKind
+            burst(dustSystems[main.rawValue], at: fxPoint)
+            // Terrones redondeados que saltan del pozo
+            let rocks = min(4, 1 + Int(res.total * 2.2))
+            for _ in 0..<rocks {
+                let a = Float.random(in: 0...(2 * .pi))
+                let rr = Float.random(in: 0...(tool.radius * 0.5))
+                let at = hit.point + SIMD3(cos(a) * rr, 0.25, sin(a) * rr) + hit.normal * 0.2
+                let out = hit.normal * 2.5 + SIMD3(Float.random(in: -2.2...2.2), Float.random(in: 4.5...7.5),
+                                                   Float.random(in: -2.2...2.2))
+                let kind = Float.random(in: 0...1) < 0.7 ? main
+                    : game.layer(x: at.x, z: at.z, depth: max(0, -at.y))
+                spawnClod(at: at, kind: kind, velocity: out)
             }
-            registerCombo(broke, at: hit.point)
+            if res.stone {
+                shake(0.1)
+                burst(sparkSystem, at: fxPoint)
+                Haptics.hit(0.6)
+            }
+            registerCombo(res.total, at: hit.point)
             game.updateProgress()
-        } else if hitHard {
-            Haptics.hit(hitStone ? 0.8 : 0.5)
-            if hitStone {
+            checkTreasures(near: hit.point, radius: tool.radius + 0.6)
+        } else if res.hard {
+            Haptics.hit(res.stone ? 0.8 : 0.5)
+            if res.stone {
                 burst(sparkSystem, at: fxPoint)
                 shake(0.08)
             } else {
                 burst(dustSystems[CellKind.tosca.rawValue], at: fxPoint)
             }
-        }
-        if let tr = treasure {
-            Haptics.success()
-            popTreasure(at: tr)
-            shake(0.3)
-            overlay.floatText("¡TESORO!", at: screen(tr + SIMD3(0, 2, 0)), color: Palette.gold, size: 28, rise: 60)
+            if now - lastHardHint > 2.5 {
+                lastHardHint = now
+                overlay.floatText("¡Muy duro! Mejorá la herramienta", at: screen(hit.point + SIMD3(0, 2, 0)),
+                                  color: Palette.cream, size: 17, rise: 30)
+            }
         }
         if game.isFull { showFullHint() }
     }
 
-    private func registerCombo(_ broke: Int, at p: SIMD3<Float>) {
-        if now - lastBreak > 1.0 { comboBlocks = 0 }
+    private func registerCombo(_ volume: Double, at p: SIMD3<Float>) {
+        if now - lastBreak > 1.0 { comboVolume = 0 }
         lastBreak = now
-        comboBlocks += broke
-        let level = min(9, 1 + comboBlocks / 30)
+        comboVolume += volume
+        let level = min(9, 1 + Int(comboVolume / 12))
         guard level > comboLevel else { return }
         comboLevel = level
         guard level >= 2 else { return }
@@ -1441,54 +1520,41 @@ final class GameWorld: NSObject {
     }
 
     private func workersDig() {
-        guard game.remainingBlocks > 0, !workerNodes.isEmpty, let terrain = terrain else { return }
-        let hits = min(game.workers * 3, 45)
+        guard game.progress < 0.999, !workerNodes.isEmpty, let terrain = terrain else { return }
         var raw = 0.0
         var lastPos: SIMD3<Float>?
-        var tossed = 0
-        let W = self.W, H = self.H, D = self.D
-        func topSolid(_ x: Int, _ z: Int) -> Int? {
-            for y in 0..<H where game.voxHP[game.voxIndex(x, y, z)] > 0 { return y }
-            return nil
-        }
-        for h in 0..<hits {
-            let w = workerNodes[h % workerNodes.count]
-            if h < workerNodes.count { animateWorkerDig(w) }
-            var found: (Int, Int, Int)?
-            for attempt in 0..<10 {
-                let spread = attempt < 6 ? 3 : 9
-                let x = max(0, min(W - 1, w.anchor.0 + Int.random(in: -spread...spread)))
-                let z = max(0, min(D - 1, w.anchor.1 + Int.random(in: -spread...spread)))
-                if let y = topSolid(x, z) { found = (x, y, z); break }
-            }
-            if found == nil {
-                for _ in 0..<20 {
-                    let x = Int.random(in: 0..<W), z = Int.random(in: 0..<D)
-                    if let y = topSolid(x, z) { found = (x, y, z); break }
+        let Hf = Float(H)
+        for (idx, w) in workerNodes.enumerated() {
+            animateWorkerDig(w)
+            for _ in 0..<2 {
+                // Cada obrero va comiendo el borde que tiene enfrente, y si ya está hondo, avanza
+                var pick: SIMD3<Float>?
+                for attempt in 0..<6 {
+                    let reach = Float(attempt) * 1.6 + Float.random(in: 0...2.5)
+                    let side = Float.random(in: -2.5...2.5)
+                    let lat = SIMD2<Float>(-w.inward.y, w.inward.x)
+                    let q = w.anchor + w.inward * reach + lat * side
+                    let x = min(max(q.x, 0.3), Float(W) - 0.3), z = min(max(q.y, 0.3), Float(D) - 0.3)
+                    let depth = game.depthAt(x: x, z: z)
+                    if depth < Hf - 0.05 {
+                        pick = SIMD3(x, -depth, z)
+                        break
+                    }
                 }
-            }
-            guard let f = found else { continue }
-            let (x, y, z) = f
-            let i = game.voxIndex(x, y, z)
-            let kind = CellKind(rawValue: Int(game.voxKind[i])) ?? .tierra
-            let ctr = SIMD3<Float>(Float(x) + 0.5, -Float(y) - 0.5, Float(z) + 0.5)
-            if game.voxHP[i] <= 1 {
-                game.voxHP[i] = 0
-                game.remainingBlocks -= 1
-                raw += kind.value(depth: Double(y) / Double(max(H - 1, 1)))
-                if tossed < 4 {
-                    tossed += 1
-                    var toward = w.root.simdPosition - ctr
+                guard let c = pick else { continue }
+                let res = terrain.dig(at: c, radius: 0.95, amount: 0.3, power: 2 + game.toolIndex / 2)
+                guard res.total > 0 else { continue }
+                raw += res.value
+                lastPos = c
+                if idx < 5, clodPool.count > 20 {
+                    var toward = w.root.simdPosition - c
                     toward.y = 0
                     let dir = simd_length(toward) > 0.1 ? simd_normalize(toward) : SIMD3(0, 0, 1)
-                    spawnClod(at: ctr + SIMD3(0, 0.6, 0), kind: kind,
-                              velocity: dir * Float.random(in: 2...3.5) + SIMD3(0, Float.random(in: 6...8.5), 0))
+                    spawnClod(at: c + SIMD3(0, 0.5, 0), kind: res.mainKind,
+                              velocity: dir * Float.random(in: 1.5...3) + SIMD3(0, Float.random(in: 5...7.5), 0))
                 }
-            } else {
-                game.voxHP[i] -= 1
+                checkTreasures(near: c, radius: 1.6)
             }
-            terrain.markDirty(x: x, y: y, z: z)
-            lastPos = ctr
         }
         if raw > 0 {
             let amount = game.earnFromWorkers(raw: raw)
