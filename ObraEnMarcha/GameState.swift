@@ -281,7 +281,50 @@ final class GameState: ObservableObject {
         if g.cellHP.isEmpty || g.cellHP.count != g.gridCols * g.gridRows || g.cellKind.count != g.cellHP.count {
             g.generateGrid()
         }
-        g.computeOffline()
+        if let demo = UserDefaults.standard.string(forKey: "demo") {
+            g.applyDemo(demo)
+        } else {
+            g.computeOffline()
+        }
         return g
+    }
+
+    // MARK: Modo demo (solo para sacar capturas: se activa con el argumento -demo <estado>)
+
+    var demoMode: String? { UserDefaults.standard.string(forKey: "demo") }
+
+    func applyDemo(_ name: String) {
+        obraIndex = 0
+        generateGrid()
+        guard name != "inicio" else { return }
+        money = 2_340
+        toolIndex = 2
+        capacityLevel = 3
+        speedLevel = 2
+        valueLevel = 2
+        workers = 3
+        totalEarned = 5_000
+        load = 61
+        loadValue = 90
+        turboUntil = Date().addingTimeInterval(42)
+        // Excavar un pozo con forma de embudo
+        let mid = Double(gridCols - 1) / 2
+        for r in 0..<gridRows {
+            for c in 0..<gridCols {
+                let depth = Double(r) / Double(gridRows)
+                let half = Double(gridCols) * (0.48 - depth * 0.55)
+                if abs(Double(c) - mid) < half || (r < 2 && c % 3 != 0) {
+                    cellHP[r * gridCols + c] = 0
+                }
+            }
+        }
+        // Algunos bloques golpeados
+        for i in stride(from: 0, to: cellHP.count, by: 7) where cellHP[i] > 1 {
+            cellHP[i] = 1
+        }
+        if name == "terminada" {
+            completedCurrent = true
+            showObraComplete = true
+        }
     }
 }

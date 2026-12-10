@@ -65,11 +65,14 @@ struct ContentView: View {
         } message: {
             Text("Mientras no estabas, tu cuadrilla ganó \(Fmt.money(game.offlineEarnings)).")
         }
-        .onReceive(autosave) { _ in game.save() }
+        .onAppear {
+            if game.demoMode == "tienda" { showShop = true }
+        }
+        .onReceive(autosave) { _ in if game.demoMode == nil { game.save() } }
         .onChange(of: scenePhase) { phase in
             if phase == .active {
-                game.computeOffline()
-            } else {
+                if game.demoMode == nil { game.computeOffline() }
+            } else if game.demoMode == nil {
                 game.save()
             }
         }
